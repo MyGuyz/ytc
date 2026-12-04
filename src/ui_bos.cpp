@@ -1,5 +1,6 @@
 // Brick OS look for YTC (brick-os DESIGN.md §5, §7.5): the OS's theme colours and status bar settings, its icons,
 // the status bar, the hint bar, the toast, the focus ring and the drawer. Sizes are the 1024x768 mockup's px.
+#include <algorithm>
 #include "ui.h"
 #include "platform.h"
 #include "i18n.h"
@@ -164,12 +165,31 @@ void App::design_hint_bar(gfx::Renderer& rn, const Hints& right, const Hints& le
     const int W = win_->width(), H = win_->height();
     const float u = H / 768.f, top = H - 64 * u, cy = top + 32 * u;
     rn.quad({0, top, (float)W, 64 * u}, kBg);
-    const gfx::Font &lf = dz(DZ_HINT), &ff = dz(DZ_HINTKEY), &wf = dz(DZ_HKEYW);
+    const gfx::Font &ff = dz(DZ_HINTKEY), &wf = dz(DZ_HKEYW);
+    const gfx::Font* lfp = &dz(DZ_HINT);
     auto face = [](const std::string& b) { return b.size() == 1 && std::strchr("ABXY", b[0]); };
     auto cap_w = [&](const std::string& b) { return face(b) ? 40 * u : wf.text_width(b) + 24 * u; };
     auto width = [&](const std::pair<std::string, std::string>& h) {
-        return cap_w(h.first) + 12 * u + lf.text_width(h.second);
+        return cap_w(h.first) + 12 * u + lfp->text_width(h.second);
     };
+    // Everything must fit with at least 28 between the two groups. Longer words (English) close the gaps
+    // first, down to 12, then take the 26 label size, so no word runs into the next button.
+    size_t nl = std::min(left.size(), (size_t)2), nr = std::min(right.size(), (size_t)4);
+    float gap = 28 * u;
+    auto need = [&](float g) {
+        float w = 64 * u + 28 * u;
+        for (size_t i = 0; i < nl; ++i) w += width(left[i]) + (i ? g : 0);
+        for (size_t i = 0; i < nr; ++i) w += width(right[i]) + (i ? g : 0);
+        return w;
+    };
+    int ngaps = (nl > 1 ? (int)nl - 1 : 0) + (nr > 1 ? (int)nr - 1 : 0);
+    if (ngaps && need(gap) > W) gap = std::max(12 * u, gap - (need(gap) - W) / ngaps);
+    if (need(gap) > W) {
+        lfp = &dz(DZ_LABEL);
+        gap = 28 * u;
+        if (ngaps && need(gap) > W) gap = std::max(12 * u, gap - (need(gap) - W) / ngaps);
+    }
+    const gfx::Font& lf = *lfp;
     auto draw = [&](const std::pair<std::string, std::string>& h, float x) {
         float cw = cap_w(h.first);
         const gfx::Font& kf = face(h.first) ? ff : wf;
@@ -180,13 +200,13 @@ void App::design_hint_bar(gfx::Renderer& rn, const Hints& right, const Hints& le
     float x = 32 * u;
     for (size_t i = 0; i < left.size() && i < 2; ++i) {
         draw(left[i], x);
-        x += width(left[i]) + 28 * u;
+        x += width(left[i]) + gap;
     }
     x = W - 32 * u;
     for (size_t i = 0; i < right.size() && i < 4; ++i) {
         x -= width(right[i]);
         draw(right[i], x);
-        x -= 28 * u;
+        x -= gap;
     }
 }
 
