@@ -492,7 +492,7 @@ int main(int argc, char** argv) {
             app.test_seed_manage("Living Room TV");
             app.input(ui::App::Action::Select);      // -> opens confirm (default No)
             app.render(rn); win->screenshot(std::string(shot) + "_confirm_no.png");
-            app.input(ui::App::Action::Right);       // -> Yes highlighted
+            app.input(ui::App::Action::Up);          // -> Yes highlighted
             app.render(rn); win->screenshot(std::string(shot) + "_confirm_yes.png");
             std::fprintf(stderr, "CONFIRMSHOT done\n");
             return 0;

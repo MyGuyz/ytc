@@ -229,13 +229,11 @@ private:
     double cast_est_pos() const;        // estimated TV position (base + elapsed) for seek
     void render_cast_picker(gfx::Renderer& rn);
     void render_remote(gfx::Renderer& rn);
-    void open_manage_devices();         // Settings -> Linked Devices
-    void manage_activate();             // Select in the manage list: remove, or link
     void confirm_remove_device();       // actually forget the selected device (after Yes)
 public:
     void test_seed_manage(const std::string& name) {   // testing only: fake paired device
-        cast_manage_open_ = true; cast_manage_sel_ = 0;
         yt::Cast::Device d; d.name = name; cast_paired_ = { d };
+        open_settings_devices(false);
     }
     void test_open_numeric_kb();   // testing only: open the TV-code numeric keypad
     void test_show_description(const std::string& title, const std::string& body) {  // testing
@@ -260,7 +258,6 @@ public:
 private:
     void link_device(const std::string& code);   // async pair (no cast)
     void poll_cast_link();              // apply a finished link
-    void render_manage_devices(gfx::Renderer& rn);
     void refresh_favorites();           // reload the favorite-id cache from channels.json
     void refresh_favorite_playlists();  // reload the favorite-playlist-id cache
     void load_favorite_playlists();     // the Favorite Playlists view
@@ -298,6 +295,7 @@ private:
                             GoSettingsPlayback, GoSettingsBrowsing,
                             AddSearchToFeed, GoCustomFeed, FeedSourceRow,
                             FeedRemoveYes, FeedRemoveNo, GoHomeFeedMenu,
+                            GoSettingsLanguage, DeviceRow, DeviceAdd, DeviceRemoveYes, DeviceRemoveNo,
                             ToggleFeedFavorites, ToggleFeedHistory, ToggleFeedCustom, ToggleFeedRec,
                             GoPlayback,
                             ToggleSponsorBlock, CycleCaptions, ToggleAutoplay, ListenBackground, ToggleBgOnExit,
@@ -309,6 +307,7 @@ private:
                           SettingsAudio, SettingsVideo, SettingsCaptions,
                           SettingsPlayback, SettingsBrowsing, SettingsHomeFeed,
                           FeedManage, FeedRemoveConfirm,
+                          SettingsLanguage, SettingsDevices, DeviceRemoveConfirm,
                           PlayerPlayback };   // player options > Playback (per-video knobs)
     // The player options menu or its Playback page (per-video override rows).
     static bool is_submenu_action(MenuAction a);   // row opens a page (draw a chevron)
@@ -321,7 +320,8 @@ private:
         return k == MenuKind::Settings || k == MenuKind::SettingsAudio ||
                k == MenuKind::SettingsVideo || k == MenuKind::SettingsCaptions ||
                k == MenuKind::SettingsPlayback || k == MenuKind::SettingsBrowsing ||
-               k == MenuKind::SettingsHomeFeed;
+               k == MenuKind::SettingsHomeFeed || k == MenuKind::SettingsLanguage ||
+               k == MenuKind::SettingsDevices || k == MenuKind::DeviceRemoveConfirm;
     }
     struct MenuItem { std::string label; MenuAction action; };
     void adjust_setting(MenuAction a, int dir);  // Left/Right cycle a setting's value
@@ -515,12 +515,9 @@ private:
     // Device-linking modes use the dedicated numeric keypad (digits only).
     bool kb_numeric() const { return kb_mode_ == KbMode::CastCode || kb_mode_ == KbMode::LinkDevice; }
 
-    // Settings -> Linked Devices: manage paired TVs (link / remove).
-    bool cast_manage_open_ = false;
+    // Settings -> Linked Devices (a settings page): the paired TVs, the one asked about for removal
     std::vector<yt::Cast::Device> cast_paired_;
     int cast_manage_sel_ = 0;
-    bool cast_confirm_remove_ = false;   // "Remove Device?" yes/no prompt
-    int  cast_confirm_sel_ = 0;          // 0 = No (default), 1 = Yes
     std::thread cast_link_thread_;         // async pair_with_code for "Link a device"
     std::atomic<bool> cast_link_running_{false}, cast_link_done_{false};
     std::mutex cast_link_m_;
@@ -815,6 +812,8 @@ private:
     void open_settings_captions();  // Settings > Captions submenu
     void open_settings_playback();  // Settings > Playback submenu
     void open_settings_browsing();  // Settings > Browsing submenu
+    void open_settings_language();  // Settings > Language (one row, ◀▶ change it)
+    void open_settings_devices(bool refresh = true);   // Settings > Linked Devices: the TVs + "Add a device"
     void open_feed_manage();        // Browsing > Custom Feed: saved-search list
     void open_settings_homefeed();  // Browsing > Home Feed: source toggles
     int feed_remove_idx_ = -1;      // source pending removal (FeedRemoveConfirm)

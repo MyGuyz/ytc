@@ -635,27 +635,6 @@ void App::render_cast_picker(gfx::Renderer& rn) {
     rn.end();
 }
 
-void App::render_manage_devices(gfx::Renderer& rn) {
-    using S = i18n::Str;
-    const int W = win_->width(), H = win_->height();
-    rn.begin(W, H);
-    bool confirm = cast_confirm_remove_ && cast_manage_sel_ >= 0 && cast_manage_sel_ < (int)cast_paired_.size();
-    if (confirm) {   // "Remove device?" No / Yes, Yes in red
-        design_sheet(rn, i18n::tr(S::CastRemoveConfirm), cast_paired_[cast_manage_sel_].name,
-                     {{i18n::tr(S::No), "", false, nullptr}, {i18n::tr(S::Yes), "", true, "trash"}}, cast_confirm_sel_,
-                     {{"A", i18n::tr(S::HintSelect)}, {"B", i18n::tr(S::HintBack)}});
-    } else {
-        std::vector<SheetRow> rows;
-        for (const auto& d : cast_paired_) rows.push_back({d.name, "", false, "tv"});
-        rows.push_back({i18n::tr(S::CastAddDevice), "", false, "plus"});
-        bool add = cast_manage_sel_ == (int)cast_paired_.size();
-        design_sheet(rn, i18n::tr(S::SetLinkedDevices), cast_paired_.empty() ? i18n::tr(S::CastNoLinked) : "", rows,
-                     cast_manage_sel_,
-                     {{"A", i18n::tr(add ? S::HintSelect : S::HintRemove)}, {"B", i18n::tr(S::HintBack)}});
-    }
-    rn.end();
-}
-
 // The remote: "Casting to <TV>" 24 text2, the title 36/700, a 128 primary circle with play / pause, the time,
 // the volume pill; the hint bar.
 void App::render_remote(gfx::Renderer& rn) {

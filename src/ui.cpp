@@ -1217,7 +1217,7 @@ void App::open_main_menu() {
     if (menu_open_) return;               // don't stack on an already-open menu
     // Don't open behind another modal overlay — Start is wired straight to this from the
     // event loop (bypassing input()), so guard here for every caller.
-    if (cast_picker_open_ || cast_confirm_remove_ || cast_manage_open_ ||
+    if (cast_picker_open_ ||
         resume_prompt_open_ || quit_prompt_open_ || desc_open_ || comments_open_ || casting_ ||
         mode_ == Mode::Search) return;
     menu_kind_ = MenuKind::Main;
@@ -1287,13 +1287,32 @@ void App::open_settings() {
     menu_items_.push_back({tr(S::SetCaptionsMenu), MenuAction::GoSettingsCaptions});
     menu_items_.push_back({tr(S::SetPlaybackMenu), MenuAction::GoSettingsPlayback});
     menu_items_.push_back({tr(S::SetBrowsingMenu), MenuAction::GoSettingsBrowsing});
-    // Language stays top-level on purpose: a user stuck in the wrong language
-    // must be able to find it without reading submenu labels.
-    menu_items_.push_back({tr(S::SetLanguage) + std::string(":  ") + i18n::language_name(lang_),
-                           MenuAction::CycleLanguage});
+    // Language is a category like the others (its globe icon finds it in any language): ◀▶ on the list only
+    // moved the whole app to another language by mistake (the user, 2026-12-10)
+    menu_items_.push_back({tr(S::SetLanguage), MenuAction::GoSettingsLanguage});
     menu_items_.push_back({tr(S::SetLinkedDevices), MenuAction::GoLinkedDevices});
+    cast_paired_ = cast_.paired();   // the Linked Devices preview on the right
     menu_sel_ = 0;
     // (Do not re-pause here; if opened from the player the main menu already did.)
+    menu_open_ = true;
+}
+
+void App::open_settings_language() {
+    menu_kind_ = MenuKind::SettingsLanguage;
+    menu_items_.clear();
+    menu_items_.push_back({i18n::tr(i18n::Str::SetLanguage) + std::string(":  ") + i18n::language_name(lang_),
+                           MenuAction::CycleLanguage});
+    menu_sel_ = 0;
+    menu_open_ = true;
+}
+
+void App::open_settings_devices(bool refresh) {
+    if (refresh) cast_paired_ = cast_.paired();
+    menu_kind_ = MenuKind::SettingsDevices;
+    menu_items_.clear();
+    for (const auto& d : cast_paired_) menu_items_.push_back({d.name, MenuAction::DeviceRow});
+    menu_items_.push_back({i18n::tr(i18n::Str::CastAddDevice), MenuAction::DeviceAdd});
+    menu_sel_ = 0;
     menu_open_ = true;
 }
 
@@ -1434,6 +1453,8 @@ void App::reopen_settings_menu() {
         case MenuKind::SettingsPlayback: open_settings_playback(); break;
         case MenuKind::SettingsBrowsing: open_settings_browsing(); break;
         case MenuKind::SettingsHomeFeed: open_settings_homefeed(); break;
+        case MenuKind::SettingsLanguage: open_settings_language(); break;
+        case MenuKind::SettingsDevices:  open_settings_devices(); break;
         case MenuKind::Settings:         open_settings(); break;
         default:                         open_menu(); break;
     }
@@ -2836,10 +2857,27 @@ void App::menu_activate() {
             feed_remove_idx_ = -1;
             open_feed_manage();
             return;
-        case MenuAction::GoLinkedDevices:
-            menu_open_ = false; menu_paused_ = false;
-            open_manage_devices();
+        case MenuAction::GoLinkedDevices:    open_settings_devices();  return;
+        case MenuAction::GoSettingsLanguage: open_settings_language(); return;
+        case MenuAction::DeviceAdd:          open_link_picker();       return;   // a sheet over this page
+        case MenuAction::DeviceRow:          // A on a TV: ask before removing it (default No), like a saved search
+            cast_manage_sel_ = menu_sel_;
+            menu_kind_ = MenuKind::DeviceRemoveConfirm;
+            menu_items_.clear();
+            menu_items_.push_back({i18n::tr(i18n::Str::Yes), MenuAction::DeviceRemoveYes});
+            menu_items_.push_back({i18n::tr(i18n::Str::No),  MenuAction::DeviceRemoveNo});
+            menu_sel_ = 1;
             return;
+        case MenuAction::DeviceRemoveYes:
+            confirm_remove_device();
+            open_settings_devices();
+            return;
+        case MenuAction::DeviceRemoveNo: {
+            int k = cast_manage_sel_;
+            open_settings_devices(false);
+            menu_sel_ = std::min(k, (int)menu_items_.size() - 1);
+            return;
+        }
         case MenuAction::ClearHistory:
             menu_open_ = false; menu_paused_ = false;
             it_.clear_history();
@@ -3346,20 +3384,6 @@ void App::stop_casting() {
 }
 
 // ---- Settings -> Linked Devices ----
-void App::open_manage_devices() {
-    cast_manage_open_ = true; cast_manage_sel_ = 0;
-    cast_paired_ = cast_.paired();
-}
-void App::manage_activate() {
-    int n = (int)cast_paired_.size();
-    if (cast_manage_sel_ == n) {   // "+ Add a device" -> discovery picker of linkable TVs
-        open_link_picker();
-        return;
-    }
-    if (cast_manage_sel_ >= 0 && cast_manage_sel_ < n) {   // confirm before removing
-        cast_confirm_remove_ = true; cast_confirm_sel_ = 0;   // default to "No"
-    }
-}
 void App::confirm_remove_device() {
     int n = (int)cast_paired_.size();
     if (cast_manage_sel_ < 0 || cast_manage_sel_ >= n) return;
@@ -3391,7 +3415,12 @@ void App::poll_cast_link() {
     { std::lock_guard<std::mutex> lk(cast_link_m_); sid = cast_link_result_; }
     if (sid.empty()) { status_msg_ = i18n::tr(i18n::Str::CastPairFailed); status_until_ = SDL_GetTicks() + 4000; }
     else status_msg_.clear();
-    cast_paired_ = cast_.paired();   // refresh the manage list either way
+    cast_paired_ = cast_.paired();   // refresh the Linked Devices page either way
+    if (menu_open_ && menu_kind_ == MenuKind::SettingsDevices) {
+        int k = menu_sel_;
+        open_settings_devices(false);
+        menu_sel_ = std::min(k, (int)menu_items_.size() - 1);
+    }
 }
 
 void App::poll_channel_info() {
@@ -3486,31 +3515,6 @@ void App::input(Action a) {
             case Action::Down:   wrap_step(cast_sel_, rows, 1); break;
             case Action::Select: cast_activate(); break;
             case Action::Back:   cast_picker_open_ = false; break;   // Link mode: back to manage
-            default: break;
-        }
-        return;
-    }
-    // "Remove Device?" confirmation prompt (topmost over the manage list).
-    if (cast_confirm_remove_ && mode_ != Mode::Search) {
-        switch (a) {
-            case Action::Left: case Action::Right: cast_confirm_sel_ ^= 1; break;
-            case Action::Select:
-                if (cast_confirm_sel_ == 1) confirm_remove_device();
-                cast_confirm_remove_ = false;
-                break;
-            case Action::Back:   cast_confirm_remove_ = false; break;  // cancel = No
-            default: break;
-        }
-        return;
-    }
-    // Linked-devices management overlay (Settings -> Linked Devices).
-    if (cast_manage_open_ && mode_ != Mode::Search) {
-        int rows = (int)cast_paired_.size() + 1;    // + "Link a device"
-        switch (a) {
-            case Action::Up:     wrap_step(cast_manage_sel_, rows, -1); break;
-            case Action::Down:   wrap_step(cast_manage_sel_, rows, 1); break;
-            case Action::Select: manage_activate(); break;
-            case Action::Back:   cast_manage_open_ = false; open_settings(); break;  // back to Settings
             default: break;
         }
         return;
@@ -3659,6 +3663,12 @@ void App::input(Action a) {
             case Action::Menu:
                 if (menu_kind_ == MenuKind::PlayerPlayback) {     // Playback -> options
                     open_menu();
+                    break;
+                }
+                if (menu_kind_ == MenuKind::DeviceRemoveConfirm) {   // cancel -> the TVs, on the one asked about
+                    int k = cast_manage_sel_;
+                    open_settings_devices(false);
+                    menu_sel_ = std::min(k, (int)menu_items_.size() - 1);
                     break;
                 }
                 if (menu_kind_ == MenuKind::FeedRemoveConfirm) {  // cancel -> the list
@@ -4311,7 +4321,6 @@ void App::render(gfx::Renderer& rn) {
     if (quit_prompt_open_) render_quit_prompt(rn);
     if (casting_) render_remote(rn);
     else if (cast_picker_open_ && mode_ != Mode::Search) render_cast_picker(rn);
-    else if (cast_manage_open_ && mode_ != Mode::Search) render_manage_devices(rn);
 }
 
 // Rows whose A press opens another page (submenu / modal) rather than acting.
@@ -4338,7 +4347,8 @@ bool App::is_submenu_action(MenuAction a) {
     switch (a) {
         case A::GoSettings: case A::GoSettingsAudio: case A::GoSettingsVideo:
         case A::GoSettingsCaptions: case A::GoSettingsPlayback: case A::GoSettingsBrowsing:
-        case A::GoHomeFeedMenu: case A::GoCustomFeed: case A::GoLinkedDevices:
+        case A::GoHomeFeedMenu: case A::GoCustomFeed: case A::GoLinkedDevices: case A::GoSettingsLanguage:
+        case A::DeviceAdd:
         case A::GoPlayback: case A::OpenSearchFilters:
             return true;
         default: return false;
@@ -4734,7 +4744,7 @@ void App::render_player(gfx::Renderer& rn) {
         bool bar_only = !ctl_full_ && !player_.paused();   // ◀▶ from nothing: the top and the centre stay away
         hide_k_ = bar_only ? std::min(1.f, hide_k_ + dt / 150.f) : std::max(0.f, hide_k_ - dt / 180.f);
         if (!shown && ov_a_ <= 0) { ctl_focus_ = 2; ctl_fx_ = 2; ctl_full_ = true; }   // next time: on play/pause
-        ctl_fx_ += (ctl_focus_ - ctl_fx_) * std::min(1.f, dt / 70.f);   // the ring glides (≈ 150 ms)
+        ctl_fx_ = (float)ctl_focus_;   // the ring jumps: a clip holds the screen at 30 fps, a glide stuttered (2026-12-10)
         bool p = player_.paused();
         dim_a_ = p ? std::min(1.f, dim_a_ + dt / 200.f) : std::max(0.f, dim_a_ - dt / 200.f);
         if (p != pp_paused_) { pp_paused_ = p; pp_at_ = now; }

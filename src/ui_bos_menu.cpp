@@ -28,6 +28,8 @@ int App::settings_cat() const {   // the Settings category a page belongs to (-1
         case MenuKind::SettingsPlayback: return 3;
         case MenuKind::SettingsBrowsing: case MenuKind::SettingsHomeFeed:
         case MenuKind::FeedManage: case MenuKind::FeedRemoveConfirm: return 4;
+        case MenuKind::SettingsLanguage: return 5;
+        case MenuKind::SettingsDevices: case MenuKind::DeviceRemoveConfirm: return 6;
         default: return -1;
     }
 }
@@ -270,13 +272,17 @@ void App::render_settings_page(gfx::Renderer& rn) {
     if (menu_kind_ == MenuKind::SettingsHomeFeed) heading = i18n::tr(S::SetHomeFeed);
     else if (menu_kind_ == MenuKind::FeedManage) heading = i18n::tr(S::SetCustomFeed);
     else if (menu_kind_ == MenuKind::FeedRemoveConfirm) heading = i18n::tr(S::FeedRemoveConfirm);
+    else if (menu_kind_ == MenuKind::DeviceRemoveConfirm && cast_manage_sel_ < (int)cast_paired_.size())
+        heading = std::string(i18n::tr(S::CastRemoveConfirm)) + "  " + cast_paired_[cast_manage_sel_].name;
     const gfx::Font& hf = dz(DZ_SET_HEAD);
     rn.text(hf, hf.ellipsize(heading, rw), rx + 8 * u, top - 4 * u, kWhite);
     std::vector<MenuItem> rows;
     int rsel = -1;
     if (top_level) {   // the focused category's rows, read-only
-        if (cat == 5 && cat < (int)menu_items_.size()) rows.push_back(menu_items_[cat]);
-        else if (cat >= 0 && cat <= 4) {
+        if (cat == 6) {   // the TVs as they were read when Settings opened (no disk read per frame)
+            for (const auto& d : cast_paired_) rows.push_back({d.name, MenuAction::DeviceRow});
+            rows.push_back({i18n::tr(S::CastAddDevice), MenuAction::DeviceAdd});
+        } else if (cat >= 0 && cat <= 5) {
             MenuKind k = menu_kind_;
             auto items = menu_items_;
             int s = menu_sel_;
@@ -286,6 +292,7 @@ void App::render_settings_page(gfx::Renderer& rn) {
                 case 1: open_settings_video(); break;
                 case 2: open_settings_captions(); break;
                 case 3: open_settings_playback(); break;
+                case 5: open_settings_language(); break;
                 default: open_settings_browsing(); break;
             }
             rows = menu_items_;
@@ -303,7 +310,9 @@ void App::render_settings_page(gfx::Renderer& rn) {
     int n_items = (int)menu_items_.size();
     bool val = menu_sel_ < n_items && is_value_action(menu_items_[menu_sel_].action);
     Hints right;
-    if (menu_sel_ < n_items && !val) right.push_back({"A", i18n::tr(S::HintSelect)});
+    if (menu_sel_ < n_items && !val)
+        right.push_back({"A", i18n::tr(menu_items_[menu_sel_].action == MenuAction::DeviceRow ? S::HintRemove
+                                                                                         : S::HintSelect)});
     right.push_back({"B", i18n::tr(S::HintBack)});
     design_hint_bar(rn, right, val ? Hints{{"\xE2\x86\x90\xE2\x86\x92", i18n::tr(S::HintChange)}} : Hints{});
     rn.end();
