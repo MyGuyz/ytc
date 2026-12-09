@@ -69,13 +69,14 @@ void App::player_overlay(gfx::Renderer& rn, double pos, double dur, float alpha)
     const int W = win_->width(), H = win_->height();
     const float u = H / 768.f;
     const unsigned now = SDL_GetTicks();
-    const float sk = seek_k_ * seek_k_ * (3 - 2 * seek_k_), ka = alpha * (1 - sk);   // what goes while seeking
+    const float sk = seek_k_ * seek_k_ * (3 - 2 * seek_k_), hk = hide_k_ * hide_k_ * (3 - 2 * hide_k_);
+    const float ka = alpha * (1 - hk);   // the top and the centre: away while only the seek bar is up
     const gfx::Color glass = gfx::Color::rgb(0x1C1C1E);
     auto white = [&](float a) { return kWhite.with_a(a); };
     auto text2 = [&](float a) { return kText2.with_a(a); };
 
     // the picture dims under the controls (35 %, as YouTube does), 25 % more while paused; less while seeking
-    float dim = alpha * (0.35f * (1 - sk) + 0.25f * dim_a_);
+    float dim = alpha * (0.35f * (1 - hk) + 0.25f * dim_a_);
     if (dim > 0.003f) rn.quad({0, 0, (float)W, (float)H}, kBg.with_a(dim));
 
     // ---- top: the fade, the back mark, the name, the status (slides 8 px down as it comes)
@@ -109,8 +110,21 @@ void App::player_overlay(gfx::Renderer& rn, double pos, double dur, float alpha)
             bos_icon(rn, n, x - is / 2, cy - is / 2, is, white(0.92f * ka));
             if (num) rn.text(nf, num, x - nf.text_width(num) / 2, cy - nf.line_height() / 2 + 2 * u, white(0.92f * ka));
         };
+        // the focus: a glass disc under a small button and the ring of the theme's focus colour, gliding
+        {
+            static const float xs[5] = {-237, -135, 0, 135, 237};
+            float f = std::max(0.f, std::min(4.f, ctl_fx_));
+            int i0 = std::min(3, (int)f);
+            float t = f - i0, x = cx + (xs[i0] + (xs[i0 + 1] - xs[i0]) * t) * u;
+            auto dia = [](int i) { return i == 2 ? 112.f : 84.f; };
+            float d = (dia(i0) + (dia(i0 + 1) - dia(i0)) * t) * u;
+            if (std::abs(f - 2) > 0.05f)
+                rn.round_rect({x - d / 2, cy - d / 2, d, d}, d / 2, glass.with_a(0.72f * ka * std::min(1.f, std::abs(f - 2))));
+            float g = 6 * u, rt = 4 * u;
+            rn.ring({x - d / 2 - g, cy - d / 2 - g, d + 2 * g, d + 2 * g}, d / 2 + g, rt, bos_.focus.with_a(ka));
+        }
         icon("prev", cx - 237 * u, nullptr);
-        icon("rew10", cx - 135 * u, "10");
+        icon("rew10", cx - 135 * u, "5");
         icon("fwd30", cx + 135 * u, "10");
         icon("next", cx + 237 * u, nullptr);
         float t = pp_at_ ? (now - pp_at_) / 220.f : 1.f, pop = t < 1 ? 0.12f * std::sin(t * 3.14159f) : 0.f;
@@ -118,7 +132,7 @@ void App::player_overlay(gfx::Renderer& rn, double pos, double dur, float alpha)
         bool paused = player_.paused();
         rn.round_rect({cx - d / 2, cy - d / 2, d, d}, d / 2, paused ? white(ka) : glass.with_a(0.72f * ka));
         float id = 66 * u * (1 + pop);
-        bos_icon(rn, paused ? "play" : "pause", cx - id / 2 + (paused ? 4 * u : 0), cy - id / 2, id,
+        bos_icon(rn, paused ? "play" : "pause", cx - id / 2, cy - id / 2, id,   // the icon centres itself
                  paused ? kBg.with_a(ka) : white(ka));
     }
 
@@ -200,14 +214,34 @@ void App::player_overlay(gfx::Renderer& rn, double pos, double dur, float alpha)
     }
     // DESIGN 7.7 keys, no band: playing L1 R1 / X B A หยุด; paused Y / SELECT B A เล่น
     if (ka > 0.003f) {
+        bool on_play = ctl_focus_ == 2;
         if (player_.paused())
-            design_hint_bar(rn, {{"A", i18n::tr(S::HintPlay)}, {"B", i18n::tr(S::HintBack)},
+            design_hint_bar(rn, {{"A", i18n::tr(on_play ? S::HintPlay : S::HintSelect)}, {"B", i18n::tr(S::HintBack)},
                                  {"SELECT", i18n::tr(S::HintOptions)}},
                             {{"Y", i18n::tr(S::HintComments)}}, ka, false);
         else
-            design_hint_bar(rn, {{"A", i18n::tr(S::HintPause)}, {"B", i18n::tr(S::HintBack)},
+            design_hint_bar(rn, {{"A", i18n::tr(on_play ? S::HintPause : S::HintSelect)}, {"B", i18n::tr(S::HintBack)},
                                  {"X", i18n::tr(S::HintCaptions)}},
                             {{"L1 R1", i18n::tr(S::HintPrevNext)}}, ka, false);
+    }
+}
+
+// a relative seek: added up and fired once the presses settle (pump_async), with the ±N mark
+void App::seek_by(int secs) {
+    pending_seek_ += secs;
+    has_pending_seek_ = true;
+    pending_seek_at_ = SDL_GetTicks();
+    seek_fx(secs);
+}
+
+// A on a centre button: |◀ the clip before, ⟲ back 5 s, ⟳ on 10 s, ▶| the next clip (play/pause is A itself)
+void App::ctl_press(int i) {
+    switch (i) {
+        case 0: upnext_open_ = false; play_neighbour(-1); break;
+        case 1: seek_by(-5); break;
+        case 3: seek_by(10); break;
+        case 4: upnext_open_ = false; play_neighbour(+1); break;
+        default: break;
     }
 }
 

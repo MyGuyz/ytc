@@ -3733,19 +3733,28 @@ void App::input(Action a) {
             open_comments(now_playing_item_);
             return;
         }
-        controls_until_ = SDL_GetTicks() + 2600;   // any input reveals the info overlay
+        // DESIGN 7.7: with the whole controls up (▲, A, paused), ◀▶ move between the centre buttons and A presses
+        // the one in focus; with nothing up, ◀▶ skip at once (−5 / +10 s) and only the seek bar shows
+        unsigned now_in = SDL_GetTicks();
+        bool full = !shorts_mode_ &&
+                    (player_.paused() || ((long)controls_until_ - (long)now_in > 0 && ctl_full_));
+        controls_until_ = now_in + 2600;   // any input reveals the info overlay
         switch (a) {
-            case Action::Select: player_.toggle_pause(); break;
+            case Action::Select:
+                if (full && ctl_focus_ != 2) { ctl_press(ctl_focus_); break; }
+                player_.toggle_pause(); ctl_full_ = true; break;
             case Action::Menu:   open_menu(); break;   // options for the playing video
             case Action::Back:   save_resume_position(); player_.stop(); mode_ = Mode::Grid;
                                  shorts_mode_ = false; break;
             // Accumulate seeks; the actual seek fires from pump_async once the presses
             // settle (debounce). Rapid taps => one seek, not a burst of range requests.
-            case Action::Left:   pending_seek_ -= 10; has_pending_seek_ = true;
-                                 pending_seek_at_ = SDL_GetTicks(); seek_fx(-10); break;
-            case Action::Right:  pending_seek_ += 10; has_pending_seek_ = true;
-                                 pending_seek_at_ = SDL_GetTicks(); seek_fx(10); break;
-            case Action::Up:     if (shorts_mode_) play_neighbour(-1); break;   // DESIGN 7.7: shows the controls
+            case Action::Left:   if (full) wrap_step(ctl_focus_, 5, -1);
+                                 else { ctl_full_ = false; seek_by(-5); }   // back 5 s (the user, 2026-12-10)
+                                 break;
+            case Action::Right:  if (full) wrap_step(ctl_focus_, 5, 1);
+                                 else { ctl_full_ = false; seek_by(10); }
+                                 break;
+            case Action::Up:     if (shorts_mode_) play_neighbour(-1); else ctl_full_ = true; break;
             case Action::Down:   if (shorts_mode_) play_neighbour(+1); else open_upnext(); break;
             default: break;
         }
@@ -4722,6 +4731,10 @@ void App::render_player(gfx::Renderer& rn) {
         ov_a_ = shown ? std::min(1.f, ov_a_ + dt / 180.f) : std::max(0.f, ov_a_ - dt / 260.f);
         bool seeking = has_pending_seek_ || (seek_fx_at_ && now - seek_fx_at_ < 900);
         seek_k_ = seeking ? std::min(1.f, seek_k_ + dt / 150.f) : std::max(0.f, seek_k_ - dt / 200.f);
+        bool bar_only = !ctl_full_ && !player_.paused();   // ◀▶ from nothing: the top and the centre stay away
+        hide_k_ = bar_only ? std::min(1.f, hide_k_ + dt / 150.f) : std::max(0.f, hide_k_ - dt / 180.f);
+        if (!shown && ov_a_ <= 0) { ctl_focus_ = 2; ctl_fx_ = 2; ctl_full_ = true; }   // next time: on play/pause
+        ctl_fx_ += (ctl_focus_ - ctl_fx_) * std::min(1.f, dt / 70.f);   // the ring glides (≈ 150 ms)
         bool p = player_.paused();
         dim_a_ = p ? std::min(1.f, dim_a_ + dt / 200.f) : std::max(0.f, dim_a_ - dt / 200.f);
         if (p != pp_paused_) { pp_paused_ = p; pp_at_ = now; }

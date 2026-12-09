@@ -729,6 +729,13 @@ private:
     int seek_fx_sum_ = 0;
     bool pp_paused_ = false;
     void seek_fx(int secs);
+    // the centre buttons (|◀ ⟲5 play ⟳10 ▶|): which one has the focus (2 = play/pause), where the ring is drawn
+    // (eased), whether the whole controls are up (▲, A, paused) or only the seek bar (◀▶ from nothing)
+    int ctl_focus_ = 2;
+    float ctl_fx_ = 2, hide_k_ = 0;
+    bool ctl_full_ = true;
+    void seek_by(int secs);
+    void ctl_press(int i);
     void player_seek_mark(gfx::Renderer& rn);
     double resume_pos_ = 0;         // seek here once the next stream loads (quality re-resolve)
     bool bg_handoff_ = false;       // the player starts silent; poll_bg_handoff swaps the sounds (7.5c)
