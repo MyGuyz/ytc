@@ -545,6 +545,11 @@ void Renderer::textured_cover(const Rect& r, const Texture& t, Color tint) {
     push(r.x, r.y, u0,v0, tint);     push(r.x+r.w, r.y, u1,v0, tint);   push(r.x+r.w, r.y+r.h, u1,v1, tint);
     push(r.x, r.y, u0,v0, tint);     push(r.x+r.w, r.y+r.h, u1,v1, tint); push(r.x, r.y+r.h, u0,v1, tint);
 }
+void Renderer::vgrad(const Rect& r, Color a, Color b) {
+    set_texture(white_);
+    push(r.x, r.y, 0,0, a);       push(r.x+r.w, r.y, 1,0, a);   push(r.x+r.w, r.y+r.h, 1,1, b);
+    push(r.x, r.y, 0,0, a);       push(r.x+r.w, r.y+r.h, 1,1, b); push(r.x, r.y+r.h, 0,1, b);
+}
 void Renderer::quad4(float x0,float y0, float x1,float y1, float x2,float y2, float x3,float y3, Color c) {
     set_texture(white_);
     push(x0,y0,0,0,c); push(x1,y1,1,0,c); push(x2,y2,1,1,c);

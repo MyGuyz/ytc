@@ -1,12 +1,14 @@
-// Brick OS look for YTC, the player's overlay (brick-os DESIGN.md 7.5, board v2-YouTubePlayer): the status bar,
-// the name and channel, chips (quality, speed, captions, follow), the red seek bar with chapter marks and the
-// chapter's name between the times, the hint bar. Sizes are the 1024x768 mockup's px.
+// Brick OS look for YTC, the player's overlay (brick-os DESIGN.md 7.5, mockup youtube_player_modern_mockup,
+// 2026-12-10): the controls over the picture on dark fades, the centre transport, the red bar, the ±10 s mark.
+// Sizes are the 1024x768 mockup's px.
 #include "ui.h"
 #include "i18n.h"
 #include <SDL.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cmath>
+#include <cstdlib>
 
 namespace ui {
 
@@ -57,96 +59,193 @@ std::string chapter_name(const std::string& desc, double t) {
 }
 }  // namespace
 
+// DESIGN 7.5 player (modern, approved 2026-12-10): no black bands; the controls lie on the picture over dark fades
+// top and bottom. Top: a back mark, the name and "channel · views", the status on the same row. Centre: |◀ ⟲10
+// (play/pause) ⟳10 ▶|. Bottom: the time, chips on the right, the red bar (chapter gaps), the hints without a band.
+// While ◀▶ are pressed the top and the middle go, the bar thickens and the time rides over the knob.
 void App::player_overlay(gfx::Renderer& rn, double pos, double dur, float alpha) {
     using S = i18n::Str;
     bos_refresh();
     const int W = win_->width(), H = win_->height();
-    const float u = H / 768.f, bottom = H - 64 * u;
-    const gfx::Color text2 = gfx::Color::rgb(0xB4B4BA).with_a(alpha), white = kWhite.with_a(alpha);
-    // top: the status bar, then the name 34/700 and "channel · views" 24 on black 55 %
-    const gfx::Font &tf = dz(DZ_SHEET_T), &mf = dz(DZ_SHEET_M);
-    rn.quad({0, 64 * u, (float)W, tf.line_height() + mf.line_height() + 20 * u}, kBg.with_a(0.55f * alpha));
-    design_status_bar(rn);
-    rn.text(tf, tf.ellipsize(now_playing_title_, W - 64 * u), 32 * u, 64 * u + 4 * u, white);
-    std::string meta;
-    auto add = [&](const std::string& p) { if (!p.empty()) meta += (meta.empty() ? "" : " \xC2\xB7 ") + p; };
-    add(now_playing_item_.author);
-    add(now_playing_item_.view_count_text);
-    rn.text(mf, mf.ellipsize(meta, W - 64 * u), 32 * u, 64 * u + 4 * u + tf.line_height(), text2);
+    const float u = H / 768.f;
+    const unsigned now = SDL_GetTicks();
+    const float sk = seek_k_ * seek_k_ * (3 - 2 * seek_k_), ka = alpha * (1 - sk);   // what goes while seeking
+    const gfx::Color glass = gfx::Color::rgb(0x1C1C1E);
+    auto white = [&](float a) { return kWhite.with_a(a); };
+    auto text2 = [&](float a) { return kText2.with_a(a); };
 
-    // centre: paused = a 120 circle (black 50 %) with the pause sign
-    if (player_.paused()) {
-        float d = 120 * u, cx = W / 2.f, cy = H * 0.5f;
-        rn.round_rect({cx - d / 2, cy - d / 2, d, d}, d / 2, kBg.with_a(0.5f * alpha));
-        bos_icon(rn, "pause", cx - 30 * u, cy - 30 * u, 60 * u, white);
+    // the picture dims under the controls (35 %, as YouTube does), 25 % more while paused; less while seeking
+    float dim = alpha * (0.35f * (1 - sk) + 0.25f * dim_a_);
+    if (dim > 0.003f) rn.quad({0, 0, (float)W, (float)H}, kBg.with_a(dim));
+
+    // ---- top: the fade, the back mark, the name, the status (slides 8 px down as it comes)
+    {
+        float a = ka, dy = -8 * u * (1 - alpha);
+        if (a > 0.003f) {
+            rn.vgrad({0, 0, (float)W, 100 * u}, kBg.with_a(a), kBg.with_a(a));
+            rn.vgrad({0, 100 * u, (float)W, 75 * u}, kBg.with_a(a), kBg.with_a(0.55f * a));
+            rn.vgrad({0, 175 * u, (float)W, 75 * u}, kBg.with_a(0.55f * a), kBg.with_a(0));
+            float d = 56 * u, bx = 32 * u, by = 28 * u + dy;
+            rn.round_rect({bx, by, d, d}, d / 2, glass.with_a(0.72f * a));
+            bos_icon(rn, "chevl", bx + 14 * u, by + 14 * u, 28 * u, white(a));
+            const gfx::Font &tf = dz(DZ_SHEET_T), &mf = dz(DZ_SHEET_M);
+            float tx = bx + d + 20 * u, tw = W - tx - 380 * u;
+            float ty = by + d / 2 - (tf.line_height() + mf.line_height()) / 2;
+            rn.text(tf, tf.ellipsize(now_playing_title_, tw), tx, ty, white(a));
+            std::string meta;
+            auto add = [&](const std::string& p) { if (!p.empty()) meta += (meta.empty() ? "" : " \xC2\xB7 ") + p; };
+            add(now_playing_item_.author);
+            add(now_playing_item_.view_count_text);
+            rn.text(mf, mf.ellipsize(meta, tw), tx, ty + tf.line_height(), text2(a));
+            design_status_bar(rn, "", a, false, by + d / 2 - 32 * u);
+        }
     }
 
-    // bottom: chips, the seek bar, the times; on black 60 %
-    const float chip_h = 52 * u, bar_y = bottom - 68 * u, chips_y = bar_y - 22 * u - chip_h;
-    rn.quad({0, chips_y - 16 * u, (float)W, bottom - chips_y + 16 * u}, kBg.with_a(0.6f * alpha));
-    {
+    // ---- centre: |◀ ⟲10 (play/pause) ⟳10 ▶|; the middle one pops 12 % when it changes
+    if (ka > 0.003f) {
+        float cx = W / 2.f, cy = H / 2.f, is = 54 * u;
+        const gfx::Font& nf = dz(DZ_BADGE);
+        auto icon = [&](const char* n, float x, const char* num) {
+            bos_icon(rn, n, x - is / 2, cy - is / 2, is, white(0.92f * ka));
+            if (num) rn.text(nf, num, x - nf.text_width(num) / 2, cy - nf.line_height() / 2 + 2 * u, white(0.92f * ka));
+        };
+        icon("prev", cx - 237 * u, nullptr);
+        icon("rew10", cx - 135 * u, "10");
+        icon("fwd30", cx + 135 * u, "10");
+        icon("next", cx + 237 * u, nullptr);
+        float t = pp_at_ ? (now - pp_at_) / 220.f : 1.f, pop = t < 1 ? 0.12f * std::sin(t * 3.14159f) : 0.f;
+        float d = 112 * u * (1 + pop);
+        bool paused = player_.paused();
+        rn.round_rect({cx - d / 2, cy - d / 2, d, d}, d / 2, paused ? white(ka) : glass.with_a(0.72f * ka));
+        float id = 66 * u * (1 + pop);
+        bos_icon(rn, paused ? "play" : "pause", cx - id / 2 + (paused ? 4 * u : 0), cy - id / 2, id,
+                 paused ? kBg.with_a(ka) : white(ka));
+    }
+
+    // ---- bottom: the fade, the time row with chips, the bar, the hints (slides 8 px up as it comes)
+    const float dy = 8 * u * (1 - alpha);
+    rn.vgrad({0, H - 300 * u + dy, (float)W, 90 * u}, kBg.with_a(0), kBg.with_a(0.6f * alpha));
+    rn.vgrad({0, H - 210 * u + dy, (float)W, 96 * u}, kBg.with_a(0.6f * alpha), kBg.with_a(alpha));
+    rn.quad({0, H - 114 * u + dy, (float)W, 114 * u - dy}, kBg.with_a(alpha));
+
+    std::string chapter;
+    if (dur > 0 && !now_playing_chapters_.empty()) {
+        int cur = 0;
+        for (int i = 0; i < (int)now_playing_chapters_.size(); ++i)
+            if (now_playing_chapters_[i] <= pos + 0.5) cur = i;
+        chapter = chapter_name(now_playing_desc_, now_playing_chapters_[cur]);
+    }
+    const gfx::Font &timef = dz(DZ_CHIP_VAL), &mf = dz(DZ_SHEET_M);
+    const float row_y = 566 * u + dy, chip_h = 48 * u, rcy = row_y + chip_h / 2;
+    if (ka > 0.003f) {
+        float x = 40 * u;
+        std::string cur = tstr(pos);
+        rn.text(timef, cur, x, rcy - timef.line_height() / 2, white(ka));
+        x += timef.text_width(cur) + 10 * u;
+        std::string rest = dur > 0 ? "/ " + tstr(dur) : "";
+        if (!chapter.empty()) rest += " \xC2\xB7 " + chapter;
+        // chips from the right
         int mh = effective_max_height();
         char sp[16];
         std::snprintf(sp, sizeof sp, "%gx", playback_speed_);
         std::string cc = cc_sel_ > 0 && cc_sel_ <= (int)cc_tracks_.size() ? cc_tracks_[cc_sel_ - 1].name
                                                                            : std::string(i18n::tr(S::Off));
         bool fav = !now_playing_item_.channel_id.empty() && fav_ids_.count(now_playing_item_.channel_id);
-        struct Chip { const char* icon; std::string label, value; } chips[4] = {
-            {"hd", i18n::tr(S::OptQuality), mh > 0 ? std::to_string(mh) + "p" : std::string("Auto")},
-            {"speed", i18n::tr(S::OptSpeed), sp},
-            {"cc", i18n::tr(S::SetCaptionsMenu), cc},
-            {"heart", "", i18n::tr(fav ? S::Subscribed : S::Subscribe)}};
-        const gfx::Font &lf = dz(DZ_SHEET_M), &vf = dz(DZ_CHIP_VAL);
-        float x = 40 * u;
+        struct Chip { const char* icon; std::string value; } chips[4] = {
+            {"heart", i18n::tr(fav ? S::Subscribed : S::Subscribe)},
+            {"cc", cc},
+            {"speed", sp},
+            {"hd", mh > 0 ? std::to_string(mh) + "p" : std::string("Auto")}};
+        float rx = W - 40 * u, left_end = x + std::min(mf.text_width(rest), 260 * u) + 20 * u;
         for (auto& c : chips) {
-            std::string v = vf.ellipsize(c.value, 180 * u);
-            float w = 22 * u + 24 * u + 10 * u + (c.label.empty() ? 0 : lf.text_width(c.label) + 10 * u) +
-                      vf.text_width(v) + 22 * u;
-            if (x + w > W - 32 * u) break;
-            rn.round_rect({x, chips_y, w, chip_h}, chip_h / 2, gfx::Color::rgb(0x2C2C30).with_a(0.9f * alpha));
-            float cx = x + 22 * u, cy = chips_y + chip_h / 2;
-            bos_icon(rn, c.icon, cx, cy - 12 * u, 24 * u, white);
-            cx += 24 * u + 10 * u;
-            if (!c.label.empty()) {
-                rn.text(lf, c.label, cx, cy - lf.line_height() / 2, text2);
-                cx += lf.text_width(c.label) + 10 * u;
-            }
-            rn.text(vf, v, cx, cy - vf.line_height() / 2, white);
-            x += w + 14 * u;
+            std::string v = timef.ellipsize(c.value, 150 * u);
+            float w = 20 * u + 26 * u + 10 * u + timef.text_width(v) + 20 * u;
+            if (rx - w < left_end) break;
+            rx -= w;
+            rn.round_rect({rx, row_y, w, chip_h}, chip_h / 2, glass.with_a(0.72f * ka));
+            bos_icon(rn, c.icon, rx + 20 * u, rcy - 13 * u, 26 * u, white(ka));
+            rn.text(timef, v, rx + 20 * u + 26 * u + 10 * u, rcy - timef.line_height() / 2, white(ka));
+            rx -= 12 * u;
         }
+        if (!rest.empty())
+            rn.text(mf, mf.ellipsize(rest, rx - x - 20 * u), x, rcy - mf.line_height() / 2, text2(ka));
     }
+
+    // the bar: 8 high (12 while seeking), chapter gaps cut out, the knob 22 (28)
     float frac = dur > 0 ? (float)std::min(1.0, std::max(0.0, pos / dur)) : 0.f;
-    const float px = 40 * u, pw = W - 80 * u, ph = 8 * u;
-    rn.round_rect({px, bar_y - ph / 2, pw, ph}, ph / 2, kWhite.with_a(0.3f * alpha));
+    const float px = 40 * u, pw = W - 80 * u, ph = (8 + 4 * sk) * u, bar_y = 644 * u + dy;
+    rn.round_rect({px, bar_y - ph / 2, pw, ph}, ph / 2, kWhite.with_a(0.25f * alpha));
     if (frac > 0) rn.round_rect({px, bar_y - ph / 2, std::max(ph, pw * frac), ph}, ph / 2,
                                 gfx::Color::rgb(0xFF0033).with_a(alpha));
-    std::string chapter;
-    if (dur > 0 && !now_playing_chapters_.empty()) {
-        int cur = 0;
-        for (int i = 0; i < (int)now_playing_chapters_.size(); ++i) {
+    if (dur > 0)
+        for (size_t i = 1; i < now_playing_chapters_.size(); ++i) {
             double t = now_playing_chapters_[i];
-            if (t <= pos + 0.5) cur = i;
-            if (i > 0 && t < dur)
-                rn.quad({px + pw * (float)(t / dur) - 1.5f * u, bar_y - ph / 2, 3 * u, ph},
-                        gfx::Color::rgb(0xFFD60A).with_a(alpha));
+            if (t > 0 && t < dur) rn.quad({px + pw * (float)(t / dur) - 2 * u, bar_y - ph / 2, 4 * u, ph}, kBg.with_a(alpha));
         }
-        chapter = chapter_name(now_playing_desc_, now_playing_chapters_[cur]);
+    float kd = (22 + 6 * sk) * u, kx = px + pw * frac;
+    rn.round_rect({kx - kd / 2, bar_y - kd / 2, kd, kd}, kd / 2, white(alpha));
+    if (sk > 0.003f) {   // seeking: the time over the knob, both times under the bar
+        float a = alpha * sk;
+        std::string cur = tstr(pos);
+        float bw = timef.text_width(cur) + 28 * u, bh = 44 * u;
+        float bx = std::max(px, std::min(px + pw - bw, kx - bw / 2)), by = bar_y - 30 * u - bh;
+        rn.round_rect({bx, by, bw, bh}, bh / 2, glass.with_a(0.85f * a));
+        rn.text(timef, cur, bx + 14 * u, by + bh / 2 - timef.line_height() / 2, white(a));
+        float ty = bar_y + 22 * u;
+        rn.text(timef, cur, px, ty, white(a));
+        if (dur > 0) {
+            std::string rem = "\xE2\x88\x92" + tstr(dur - pos);   // U+2212
+            rn.text(timef, rem, px + pw - timef.text_width(rem), ty, text2(a));
+        }
     }
-    rn.round_rect({px + pw * frac - 12 * u, bar_y - 12 * u, 24 * u, 24 * u}, 12 * u, white);
-    const gfx::Font &timef = dz(DZ_CHIP_VAL), &chf = dz(DZ_CHAPTER);
-    float ty = bar_y + 16 * u;
-    rn.text(timef, tstr(pos), px, ty, white);
-    if (dur > 0) {
-        std::string rem = "\xE2\x88\x92" + tstr(dur - pos);   // U+2212
-        rn.text(timef, rem, px + pw - timef.text_width(rem), ty, text2);
+    // DESIGN 7.7 keys, no band: playing L1 R1 / X B A หยุด; paused Y / SELECT B A เล่น
+    if (ka > 0.003f) {
+        if (player_.paused())
+            design_hint_bar(rn, {{"A", i18n::tr(S::HintPlay)}, {"B", i18n::tr(S::HintBack)},
+                                 {"SELECT", i18n::tr(S::HintOptions)}},
+                            {{"Y", i18n::tr(S::HintComments)}}, ka, false);
+        else
+            design_hint_bar(rn, {{"A", i18n::tr(S::HintPause)}, {"B", i18n::tr(S::HintBack)},
+                                 {"X", i18n::tr(S::HintCaptions)}},
+                            {{"L1 R1", i18n::tr(S::HintPrevNext)}}, ka, false);
     }
-    if (!chapter.empty()) {
-        std::string c = chf.ellipsize(i18n::tr(S::ChapterLabel) + chapter, pw * 0.6f);
-        rn.text(chf, c, W / 2.f - chf.text_width(c) / 2, ty + 2 * u, text2);
+}
+
+// ◀▶ pressed: which way and how far, added up while the presses come within 0.8 s the same way
+void App::seek_fx(int secs) {
+    unsigned now = SDL_GetTicks();
+    if (!seek_fx_at_ || now - seek_fx_at_ > 800 || (seek_fx_sum_ > 0) != (secs > 0)) seek_fx_sum_ = 0;
+    seek_fx_sum_ += secs;
+    seek_fx_at_ = now;
+}
+
+// the ±10 s mark: a soft half-disc on that side with the arrows and "+10 วินาที"; holds 400 ms, fades 400 ms
+void App::player_seek_mark(gfx::Renderer& rn) {
+    if (!seek_fx_at_ || seek_fx_sum_ == 0) return;
+    unsigned el = SDL_GetTicks() - seek_fx_at_;
+    if (el >= 800) return;
+    float a = el < 400 ? 1.f : 1.f - (el - 400) / 400.f;
+    a = a * a * (3 - 2 * a);
+    const int W = win_->width(), H = win_->height();
+    const float u = H / 768.f, r = 256 * u, cy = H / 2.f;
+    bool fwd = seek_fx_sum_ > 0;
+    // the half-disc: a fan of triangles from the screen edge
+    float ex = fwd ? (float)W + 120 * u : -120 * u, ccx = fwd ? ex - 0 : ex;
+    const int n = 24;
+    for (int i = 0; i < n; ++i) {
+        float a0 = 3.14159f * (0.5f + (float)i / n), a1 = 3.14159f * (0.5f + (float)(i + 1) / n);
+        float s = fwd ? 1.f : -1.f;
+        float x0 = ccx + s * std::cos(a0) * r * 1.6f, y0 = cy - std::sin(a0) * r;
+        float x1 = ccx + s * std::cos(a1) * r * 1.6f, y1 = cy - std::sin(a1) * r;
+        rn.quad4(ccx, cy, x0, y0, x1, y1, ccx, cy, kWhite.with_a(0.12f * a));
     }
-    // DESIGN 7.7: L1 R1 clips on the left; X captions, B back, A play/pause
-    design_hint_bar(rn, {{"A", i18n::tr(S::HintPlayPause)}, {"B", i18n::tr(S::HintBack)},
-                         {"X", i18n::tr(S::HintCaptions)}}, {{"L1 R1", i18n::tr(S::HintPrevNext)}});
+    const gfx::Font& f = dz(DZ_CHIP_VAL);
+    char b[48];
+    std::snprintf(b, sizeof b, "%s%d %s", fwd ? "+" : "\xE2\x88\x92", std::abs(seek_fx_sum_), i18n::tr(i18n::Str::Seconds));
+    float tx = fwd ? W - 70 * u - f.text_width(b) : 70 * u, is = 44 * u;
+    float ix = tx + f.text_width(b) / 2 - is / 2;
+    bos_icon(rn, fwd ? "next" : "prev", ix, cy - is - 6 * u, is, kWhite.with_a(a));
+    rn.text(f, b, tx, cy + 6 * u, kWhite.with_a(a));
 }
 
 // the volume (Up/Down in the player): a pill (surface2) with the sound icon, a bar in primary and the number

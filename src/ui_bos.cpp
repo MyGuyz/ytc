@@ -94,11 +94,12 @@ void App::bos_icon(gfx::Renderer& rn, const char* name, float x, float y, float 
 
 // §5.1: 64 high; the page's name left (30/600); right to left the battery (46x24 glyph, % in its colour, a bolt
 // while charging), the clock, WiFi while connected — each as ตั้งค่า › หน้าตา › แถบสถานะ says
-void App::design_status_bar(gfx::Renderer& rn, const std::string& title) {
+void App::design_status_bar(gfx::Renderer& rn, const std::string& title, float alpha, bool band, float dy) {
     bos_refresh();
     const int W = win_->width();
-    const float u = win_->height() / 768.f, h = 64 * u, cy = h / 2, pad = 32 * u;
-    rn.quad({0, 0, (float)W, h}, kBg);
+    const float u = win_->height() / 768.f, h = 64 * u, cy = h / 2 + dy, pad = 32 * u;
+    const gfx::Color kWhite = gfx::Color{1, 1, 1, 1}.with_a(alpha), kBg = gfx::Color{0, 0, 0, 1}.with_a(alpha);
+    if (band) rn.quad({0, 0, (float)W, h}, kBg);
     const gfx::Font& f = dz(DZ_STATUS);
     if (!title.empty()) rn.text(f, f.ellipsize(title, W * 0.55f), pad, cy - f.line_height() / 2, kWhite);
 
@@ -125,8 +126,8 @@ void App::design_status_bar(gfx::Renderer& rn, const std::string& title) {
     }
     float x = W - pad;
     if (pct >= 0) {
-        gfx::Color col = chg ? gfx::Color::rgb(0x30D158) : pct <= 10 ? gfx::Color::rgb(0xFF453A)
-                       : pct <= 20 ? gfx::Color::rgb(0xFFD60A) : kWhite;
+        gfx::Color col = (chg ? gfx::Color::rgb(0x30D158) : pct <= 10 ? gfx::Color::rgb(0xFF453A)
+                       : pct <= 20 ? gfx::Color::rgb(0xFFD60A) : gfx::Color{1, 1, 1, 1}).with_a(alpha);
         float bw = 46 * u, bh = 24 * u, b = 3 * u, nub = 4 * u;
         float bx = x - nub - bw, by = cy - bh / 2;
         rn.round_rect({bx, by, bw, bh}, 7 * u, col);
@@ -160,11 +161,11 @@ void App::design_status_bar(gfx::Renderer& rn, const std::string& title) {
 
 // §5.2: 64 high; A B X Y a 40 circle (24/700), other buttons a pill (22/700, radius 10), in the hint colour;
 // the word 30 text2. `right` starts with A, drawn rightmost; `left` (at most 2) from the left edge.
-void App::design_hint_bar(gfx::Renderer& rn, const Hints& right, const Hints& left) {
+void App::design_hint_bar(gfx::Renderer& rn, const Hints& right, const Hints& left, float alpha, bool band) {
     bos_refresh();
     const int W = win_->width(), H = win_->height();
     const float u = H / 768.f, top = H - 64 * u, cy = top + 32 * u;
-    rn.quad({0, top, (float)W, 64 * u}, kBg);
+    if (band) rn.quad({0, top, (float)W, 64 * u}, kBg.with_a(alpha));
     const gfx::Font &ff = dz(DZ_HINTKEY), &wf = dz(DZ_HKEYW);
     const gfx::Font* lfp = &dz(DZ_HINT);
     auto face = [](const std::string& b) { return b.size() == 1 && std::strchr("ABXY", b[0]); };
@@ -193,9 +194,10 @@ void App::design_hint_bar(gfx::Renderer& rn, const Hints& right, const Hints& le
     auto draw = [&](const std::pair<std::string, std::string>& h, float x) {
         float cw = cap_w(h.first);
         const gfx::Font& kf = face(h.first) ? ff : wf;
-        rn.round_rect({x, cy - 20 * u, cw, 40 * u}, face(h.first) ? 20 * u : 10 * u, bos_.hint);
-        rn.text(kf, h.first, x + (cw - kf.text_width(h.first)) / 2, cy - kf.line_height() / 2, bos_.onhint);
-        rn.text(lf, h.second, x + cw + 12 * u, cy - lf.line_height() / 2, gfx::Color::rgb(0xB4B4BA));
+        rn.round_rect({x, cy - 20 * u, cw, 40 * u}, face(h.first) ? 20 * u : 10 * u, bos_.hint.with_a(alpha));
+        rn.text(kf, h.first, x + (cw - kf.text_width(h.first)) / 2, cy - kf.line_height() / 2,
+                bos_.onhint.with_a(alpha));
+        rn.text(lf, h.second, x + cw + 12 * u, cy - lf.line_height() / 2, gfx::Color::rgb(0xB4B4BA).with_a(alpha));
     };
     float x = 32 * u;
     for (size_t i = 0; i < left.size() && i < 2; ++i) {

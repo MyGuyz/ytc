@@ -3742,9 +3742,9 @@ void App::input(Action a) {
             // Accumulate seeks; the actual seek fires from pump_async once the presses
             // settle (debounce). Rapid taps => one seek, not a burst of range requests.
             case Action::Left:   pending_seek_ -= 10; has_pending_seek_ = true;
-                                 pending_seek_at_ = SDL_GetTicks(); break;
+                                 pending_seek_at_ = SDL_GetTicks(); seek_fx(-10); break;
             case Action::Right:  pending_seek_ += 10; has_pending_seek_ = true;
-                                 pending_seek_at_ = SDL_GetTicks(); break;
+                                 pending_seek_at_ = SDL_GetTicks(); seek_fx(10); break;
             case Action::Up:     if (shorts_mode_) play_neighbour(-1); break;   // DESIGN 7.7: shows the controls
             case Action::Down:   if (shorts_mode_) play_neighbour(+1); else open_upnext(); break;
             default: break;
@@ -4106,6 +4106,7 @@ void App::seek_chapter(int dir) {
     if (now_playing_chapters_.empty()) {   // DESIGN 7.7: no chapters, L2/R2 jump 30 s
         pending_seek_ += 30 * dir; has_pending_seek_ = true;
         pending_seek_at_ = SDL_GetTicks(); controls_until_ = pending_seek_at_ + 2600;
+        seek_fx(30 * dir);
         return;
     }
 
@@ -4713,15 +4714,24 @@ void App::render_player(gfx::Renderer& rn) {
     unsigned now = SDL_GetTicks();
     bool force = menu_open_ || player_.paused();
     if (force) controls_until_ = now + kRevealMs;   // stays up; lingers then fades after resume
-    float alpha;
-    long remain = (long)controls_until_ - (long)now;
-    if (remain <= 0) alpha = 0.f;
-    else if (remain >= (long)kFadeMs) alpha = 1.f;
-    else alpha = (float)remain / (float)kFadeMs;    // fade tail
+    // DESIGN 7.5: in 180 ms, out 260 ms, eased; the seek bar thickens in 150 ms while ◀▶ are pressed
+    {
+        float dt = ov_tick_ ? std::min(100.f, (float)(now - ov_tick_)) : 0.f;
+        ov_tick_ = now;
+        bool shown = (long)controls_until_ - (long)now > 0;
+        ov_a_ = shown ? std::min(1.f, ov_a_ + dt / 180.f) : std::max(0.f, ov_a_ - dt / 260.f);
+        bool seeking = has_pending_seek_ || (seek_fx_at_ && now - seek_fx_at_ < 900);
+        seek_k_ = seeking ? std::min(1.f, seek_k_ + dt / 150.f) : std::max(0.f, seek_k_ - dt / 200.f);
+        bool p = player_.paused();
+        dim_a_ = p ? std::min(1.f, dim_a_ + dt / 200.f) : std::max(0.f, dim_a_ - dt / 200.f);
+        if (p != pp_paused_) { pp_paused_ = p; pp_at_ = now; }
+    }
+    float alpha = ov_a_ * ov_a_ * (3 - 2 * ov_a_);
 
     if (shorts_mode_) render_shorts(rn, pos, dur, alpha);       // DESIGN 7.8 (ui_bos_player.cpp)
     else if (upnext_open_) render_upnext(rn);                    // DESIGN 7.7
     else if (alpha > 0.001f) player_overlay(rn, pos, dur, alpha);   // DESIGN 7.5 (ui_bos_player.cpp)
+    if (!shorts_mode_ && !upnext_open_) player_seek_mark(rn);
 
     // Stats for nerds — top-left overlay, always visible while enabled.
     if (stats_for_nerds_) {

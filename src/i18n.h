@@ -88,6 +88,7 @@ enum class Str {
     KidsPartial, KidsWall, QuitAsk, QuitLeave, QuitStay,
     HintPrevNext, HintCaptions, AutoplayDesc, CcToastOff, CcToastOn, CcToastNone, FirstClip,
     HintReadPost, HintPictures, HintFullScreen, PostLikes, PostPlayClip,
+    HintPause, Seconds,
     COUNT
 };
 

@@ -134,6 +134,7 @@ public:
     void text(const Font& f, const std::string& s, float x, float y, Color c);
     // Arbitrary 4-corner quad (TL,TR,BR,BL order) — for faux-3D coverflow tiles.
     void quad4(float x0,float y0, float x1,float y1, float x2,float y2, float x3,float y3, Color c);
+    void vgrad(const Rect& r, Color top, Color bottom);   // top colour to bottom colour
     void textured_quad4(float x0,float y0, float x1,float y1, float x2,float y2, float x3,float y3,
                         const Texture& t, Color tint = {});
     // Filled rectangle with rounded corners (radius clamps to half the shorter side).

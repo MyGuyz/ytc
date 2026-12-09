@@ -279,5 +279,7 @@
   "HintPictures": "รูป",
   "HintFullScreen": "เต็มจอ",
   "PostLikes": "ถูกใจ %s",
-  "PostPlayClip": "เล่นคลิป"
+  "PostPlayClip": "เล่นคลิป",
+  "HintPause": "หยุด",
+  "Seconds": "วินาที"
 }

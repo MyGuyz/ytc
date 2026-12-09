@@ -722,6 +722,14 @@ private:
     Mode mode_ = Mode::Grid;
     Player player_;
     unsigned controls_until_ = 0;   // deadline (SDL ticks) to keep the info overlay shown
+    // DESIGN 7.5 player motion: the overlay's alpha (eased toward shown / hidden), the seek bar's "seeking"
+    // weight, the ±10 s mark (when, which way, how far), the play/pause pop
+    float ov_a_ = 0, seek_k_ = 0, dim_a_ = 0;
+    unsigned ov_tick_ = 0, seek_fx_at_ = 0, pp_at_ = 0;
+    int seek_fx_sum_ = 0;
+    bool pp_paused_ = false;
+    void seek_fx(int secs);
+    void player_seek_mark(gfx::Renderer& rn);
     double resume_pos_ = 0;         // seek here once the next stream loads (quality re-resolve)
     bool bg_handoff_ = false;       // the player starts silent; poll_bg_handoff swaps the sounds (7.5c)
     bool bg_hold_ = false;          // the player paused, waiting for the sound to reach its second
@@ -899,7 +907,8 @@ private:
     std::unique_ptr<gfx::Texture> rail_tex_[6];
     void load_design_fonts();
     const gfx::Font& dz(int i) const { return dz_[i] ? *dz_[i] : *font_body_; }
-    void design_status_bar(gfx::Renderer& rn, const std::string& title = "YouTube");
+    void design_status_bar(gfx::Renderer& rn, const std::string& title = "YouTube", float alpha = 1,
+                           bool band = true, float dy = 0);
     // Brick OS look (ui_bos.cpp): the OS's ธีมสี and แถบสถานะ, its icons, toast, focus ring, drawer
     struct BosLook {
         gfx::Color focus = gfx::Color::rgb(0xF2F2F7), onfocus = gfx::Color::rgb(0x0B0B0D);
@@ -930,7 +939,8 @@ private:
     yt::SearchResult desc_item_;   // what the description panel shows (author, views, date)
     void follow_selected();   // X in the TV view: follow / unfollow the tile's channel
     using Hints = std::vector<std::pair<std::string, std::string>>;
-    void design_hint_bar(gfx::Renderer& rn, const Hints& right, const Hints& left = {});
+    void design_hint_bar(gfx::Renderer& rn, const Hints& right, const Hints& left = {}, float alpha = 1,
+                         bool band = true);
     // ui_bos_browse.cpp: the browse views and the small screens
     float browse_rows_top() const;
     std::string card_meta(const yt::SearchResult& v);
