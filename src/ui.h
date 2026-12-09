@@ -834,7 +834,7 @@ private:
     // Resume prompt (shown before playback when a saved position exists).
     bool resume_prompt_open_ = false;
     bool quit_prompt_open_ = false;  // "Leave YouTube?" after B on Home (a box in the middle, DESIGN 5.7)
-    int quit_prompt_sel_ = 1;        // 1 ยกเลิก (first), 0 ออก
+    int quit_prompt_sel_ = 0;        // 0 ออก (first), 1 ยกเลิก
     unsigned quit_prompt_t0_ = 0, quit_prompt_close_ = 0;  // when it opened / began to close (0: not closing)
     float quit_prompt_f_ = 1, quit_prompt_from_ = 1; unsigned quit_prompt_ft_ = 0;  // the focus's glide
     void render_quit_prompt(gfx::Renderer& rn);

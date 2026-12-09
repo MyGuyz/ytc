@@ -544,15 +544,15 @@ void App::render_resume_prompt(gfx::Renderer& rn) {
 // B on Home: leave YouTube? (the first row leaves, red; B or the second row stays)
 void App::open_quit_prompt() {
     quit_prompt_open_ = true;
-    quit_prompt_sel_ = 1;   // ยกเลิก: a slip of A does not leave
-    quit_prompt_f_ = quit_prompt_from_ = 1;
+    quit_prompt_sel_ = 0;   // ออก first (user 2026-12-09); B is always ยกเลิก
+    quit_prompt_f_ = quit_prompt_from_ = 0;
     quit_prompt_t0_ = SDL_GetTicks(), quit_prompt_ft_ = 0, quit_prompt_close_ = 0;
 }
 
 // "Leave YouTube?" as the Brick OS leave box (DESIGN 5.7 "Leave popup", the same as every app's BOS_askQuit): the
 // page dims to 60 % black between the bars while the box pops up from 88 % past its size and settles (240 ms); the
 // §7.1 card, 660 wide, surface, radius 28: a danger circle 88 with power, the question 40/700 centred, two buttons
-// side by side 80 high: ออก (danger words) and ยกเลิก. The focus starts on ยกเลิก and glides 120 ms; on ออก it is red
+// side by side 80 high: ออก (danger words) and ยกเลิก. The focus starts on ออก and glides 120 ms; on ออก it is red
 // with white words. Closing (B, or ยกเลิก): it shrinks to 94 % and fades with the dim, 160 ms.
 void App::render_quit_prompt(gfx::Renderer& rn) {
     using S = i18n::Str;
