@@ -833,9 +833,12 @@ private:
 
     // Resume prompt (shown before playback when a saved position exists).
     bool resume_prompt_open_ = false;
-    bool quit_prompt_open_ = false;  // "Leave YouTube?" after B on Home
-    int quit_prompt_sel_ = 0;
+    bool quit_prompt_open_ = false;  // "Leave YouTube?" after B on Home (a box in the middle, DESIGN 5.7)
+    int quit_prompt_sel_ = 1;        // 1 ยกเลิก (first), 0 ออก
+    unsigned quit_prompt_t0_ = 0, quit_prompt_close_ = 0;  // when it opened / began to close (0: not closing)
+    float quit_prompt_f_ = 1, quit_prompt_from_ = 1; unsigned quit_prompt_ft_ = 0;  // the focus's glide
     void render_quit_prompt(gfx::Renderer& rn);
+    void open_quit_prompt();
     double stall_pos_ = 0; unsigned stall_since_ = 0; bool stall_moved_ = false;  // made-for-kids wall
     // DESIGN 7.7: the "next" row (Down in the player); 7.8: Shorts mode
     bool upnext_open_ = false; int upnext_sel_ = 0;
@@ -891,7 +894,7 @@ private:
               DZ_HKEYW, DZ_SEARCH, DZ_TOAST, DZ_DRAWER, DZ_CARD_FOC,
               DZ_SET_LABEL, DZ_SET_LABEL_F, DZ_SET_VALUE, DZ_SET_HEAD, DZ_TILE, DZ_SHEET_T, DZ_SHEET_M,
               DZ_CHIP_VAL, DZ_CHAPTER,
-              DZ_PANEL_T, DZ_CM_NAME, DZ_CM_META, DZ_CM_TEXT, DZ_CM_REPLY, DZ_DESC_T, DZ_DESC, DZ_CH_NAME, DZ_N };
+              DZ_PANEL_T, DZ_CM_NAME, DZ_CM_META, DZ_CM_TEXT, DZ_CM_REPLY, DZ_DESC_T, DZ_DESC, DZ_CH_NAME, DZ_DLG_T, DZ_DLG_B, DZ_N };
     std::unique_ptr<gfx::Font> dz_[DZ_N];
     std::unique_ptr<gfx::Texture> rail_tex_[6];
     void load_design_fonts();

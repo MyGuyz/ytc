@@ -3412,14 +3412,16 @@ void App::input(Action a) {
     if (screen_dark_) return;   // screen off (power tap): the buttons do nothing until it wakes
     // "Leave YouTube?" (B on Home): the first row leaves, the second stays
     if (quit_prompt_open_) {
+        if (quit_prompt_close_) return;   // closing: 160 ms, then it is gone
         switch (a) {
             case Action::Up: case Action::Down:
-            case Action::Left: case Action::Right: quit_prompt_sel_ ^= 1; break;
+            case Action::Left: case Action::Right:
+                quit_prompt_from_ = quit_prompt_f_; quit_prompt_ft_ = SDL_GetTicks(); quit_prompt_sel_ ^= 1; break;
             case Action::Select:
-                quit_prompt_open_ = false;
-                if (quit_prompt_sel_ == 0) quit_requested_ = true;
+                if (quit_prompt_sel_ == 0) { quit_prompt_open_ = false; quit_requested_ = true; }
+                else quit_prompt_close_ = SDL_GetTicks();
                 break;
-            case Action::Back: quit_prompt_open_ = false; break;
+            case Action::Back: quit_prompt_close_ = SDL_GetTicks(); break;
             default: break;
         }
         return;
@@ -3850,7 +3852,7 @@ void App::input(Action a) {
         // On Home itself, Back asks whether to leave YouTube.
         if (pop_view()) return;
         if (!query_.empty() || !view_label_.empty()) { load_home(); return; }
-        quit_prompt_open_ = true; quit_prompt_sel_ = 0;
+        open_quit_prompt();
         return;
     }
     if (view_mode_ == ViewMode::Shelves) { shelves_input(a); return; }
@@ -4867,7 +4869,7 @@ void App::load_design_fonts() {
         {DZ_CHIP_VAL, "Bold", 26}, {DZ_CHAPTER, "SemiBold", 22},
         {DZ_PANEL_T, "Bold", 36}, {DZ_CM_NAME, "Bold", 24}, {DZ_CM_META, "Regular", 22},
         {DZ_CM_TEXT, "Regular", 24}, {DZ_CM_REPLY, "Bold", 22}, {DZ_DESC_T, "Bold", 30},
-        {DZ_DESC, "Regular", 26}, {DZ_CH_NAME, "Bold", 44}};
+        {DZ_DESC, "Regular", 26}, {DZ_CH_NAME, "Bold", 44}, {DZ_DLG_T, "Bold", 40}, {DZ_DLG_B, "SemiBold", 34}};
     for (auto& sp : spec)
         dz_[sp.id] = gfx::Font::load(dir + "Inter-" + sp.w + ".ttf", -sp.px * u, cjk, thai);
     static const char* rail[6] = {"search", "home", "fav", "later", "history", "settings"};

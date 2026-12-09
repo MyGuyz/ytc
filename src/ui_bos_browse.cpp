@@ -542,13 +542,77 @@ void App::render_resume_prompt(gfx::Renderer& rn) {
 }
 
 // B on Home: leave YouTube? (the first row leaves, red; B or the second row stays)
+void App::open_quit_prompt() {
+    quit_prompt_open_ = true;
+    quit_prompt_sel_ = 1;   // ยกเลิก: a slip of A does not leave
+    quit_prompt_f_ = quit_prompt_from_ = 1;
+    quit_prompt_t0_ = SDL_GetTicks(), quit_prompt_ft_ = 0, quit_prompt_close_ = 0;
+}
+
+// "Leave YouTube?" as the Brick OS leave box (DESIGN 5.7 "Leave popup", the same as every app's BOS_askQuit): the
+// page dims to 60 % black between the bars while the box pops up from 88 % past its size and settles (240 ms); the
+// §7.1 card, 660 wide, surface, radius 28: a danger circle 88 with power, the question 40/700 centred, two buttons
+// side by side 80 high: ออก (danger words) and ยกเลิก. The focus starts on ยกเลิก and glides 120 ms; on ออก it is red
+// with white words. Closing (B, or ยกเลิก): it shrinks to 94 % and fades with the dim, 160 ms.
 void App::render_quit_prompt(gfx::Renderer& rn) {
     using S = i18n::Str;
     const int W = win_->width(), H = win_->height();
+    const float u = H / 768.f;
+    unsigned now = SDL_GetTicks();
+    auto out3 = [](float t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return 1 - (1 - t) * (1 - t) * (1 - t); };
+    float dim = 1, scale = 1, alpha = 1;
+    if (quit_prompt_close_) {
+        float t = (now - quit_prompt_close_) / 160.f;
+        if (t >= 1) { quit_prompt_open_ = false; quit_prompt_close_ = 0; return; }
+        float e = out3(t);
+        dim = 1 - e, scale = 1 - 0.06f * e, alpha = 1 - e;
+    } else {
+        float t = (now - quit_prompt_t0_) / 240.f;
+        if (t < 1) {
+            float c3 = 2.2f, c1 = 1.2f, x = t - 1;   // the kit's BOS_easeBack(t, 1.2)
+            dim = out3(t), scale = 0.88f + 0.12f * (1 + c3 * x * x * x + c1 * x * x), alpha = std::min(1.f, t * 2.5f);
+        }
+    }
+    {   // the focus glides 120 ms between the buttons
+        float t = quit_prompt_ft_ ? (now - quit_prompt_ft_) / 120.f : 1;
+        quit_prompt_f_ = quit_prompt_from_ + (quit_prompt_sel_ - quit_prompt_from_) * out3(t);
+    }
+    bos_refresh();
     rn.begin(W, H);
-    design_sheet(rn, i18n::tr(S::QuitAsk), "",
-                 {{i18n::tr(S::QuitLeave), "", true, "power"}, {i18n::tr(S::QuitStay), "", false, "play"}},
-                 quit_prompt_sel_, {{"A", i18n::tr(S::HintSelect)}, {"B", i18n::tr(S::HintClose)}});
+    rn.quad({0, 64 * u, (float)W, H - 128 * u}, gfx::Color{0, 0, 0, 0.6f * dim});
+    const gfx::Font &tf = dz(DZ_DLG_T), &bf = dz(DZ_DLG_B);
+    const float bw0 = 660 * u, pad = 40 * u, circ = 88 * u, bh0 = 80 * u, gap0 = 24 * u;
+    std::string head = tf.ellipsize(i18n::tr(S::QuitAsk), bw0 - 2 * pad);
+    float h0 = pad + circ + 22 * u + tf.line_height() + 32 * u + bh0 + pad;
+    float cx = W / 2.f, cy = 64 * u + (H - 128 * u) * 0.47f;
+    auto X = [&](float x) { return cx + (x - cx) * scale; };
+    auto Y = [&](float y) { return cy + (y - cy) * scale; };
+    float x0 = cx - bw0 / 2, y0 = cy - h0 / 2;
+    auto A = [&](gfx::Color c) { return c.with_a(c.a * alpha); };
+    rn.round_rect({X(x0), Y(y0), bw0 * scale, h0 * scale}, 28 * u * scale, A(kSurf));
+    float ty = y0 + pad;
+    rn.round_rect({X(cx - circ / 2), Y(ty), circ * scale, circ * scale}, circ / 2 * scale, A(kDanger));
+    float ic = 50 * u * scale;
+    bos_icon(rn, "power", X(cx) - ic / 2, Y(ty + circ / 2) - ic / 2, ic, A(kWhite));
+    ty += circ + 22 * u;
+    float ta = alpha * alpha;   // the words come in a little after the box (they do not scale)
+    rn.text(tf, head, X(cx) - tf.text_width(head) / 2, Y(ty + tf.line_height() / 2) - tf.line_height() / 2,
+            kWhite.with_a(ta));
+    float by = y0 + h0 - pad - bh0, bw = (bw0 - 2 * pad - gap0) / 2;
+    for (int i = 0; i < 2; ++i)
+        rn.round_rect({X(x0 + pad + i * (bw + gap0)), Y(by), bw * scale, bh0 * scale}, bh0 / 2 * scale, A(kSurf2));
+    int near = quit_prompt_f_ < 0.5f ? 0 : 1;
+    float fx = x0 + pad + quit_prompt_f_ * (bw + gap0);
+    rn.round_rect({X(fx), Y(by), bw * scale, bh0 * scale}, bh0 / 2 * scale, A(near == 0 ? kDanger : bos_.focus));
+    const char* words[2] = {i18n::tr(S::QuitLeave), i18n::tr(S::QuitStay)};
+    for (int i = 0; i < 2; ++i) {
+        gfx::Color c = i == near ? (i == 0 ? kWhite : bos_.onfocus) : i == 0 ? kDanger : kWhite;
+        std::string w = words[i];
+        float mx = x0 + pad + i * (bw + gap0) + bw / 2, my = by + bh0 / 2;
+        rn.text(bf, w, X(mx) - bf.text_width(w) / 2, Y(my) - bf.line_height() / 2, c.with_a(c.a * ta));
+    }
+    if (!quit_prompt_close_)
+        design_hint_bar(rn, {{"A", i18n::tr(S::HintSelect)}, {"B", i18n::tr(S::QuitStay)}});
     rn.end();
 }
 
