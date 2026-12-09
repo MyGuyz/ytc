@@ -522,7 +522,7 @@ void Renderer::set_texture(unsigned tex) {
     if (tex != cur_tex_) { flush(); cur_tex_ = tex; }
 }
 void Renderer::push(float x, float y, float u, float v, Color c) {
-    verts_.push_back({x, y, u, v, c.r, c.g, c.b, c.a});
+    verts_.push_back({x + ox_, y + oy_, u, v, c.r, c.g, c.b, c.a * oa_});
 }
 void Renderer::quad(const Rect& r, Color c) {
     set_texture(white_);
@@ -582,7 +582,8 @@ void Renderer::round_rect(const Rect& r, float rad, Color c) {
 void Renderer::ring(const Rect& r, float rad, float th, Color c) {
     rad = std::min(rad, std::min(r.w, r.h) / 2);
     flush();
-    const float hw = r.w / 2, hh = r.h / 2, cx = r.x + hw, cy = r.y + hh, m = 1;   // 1 px margin for the AA edge
+    c.a *= oa_;
+    const float hw = r.w / 2, hh = r.h / 2, cx = r.x + hw + ox_, cy = r.y + hh + oy_, m = 1;   // 1 px margin for the AA edge
     V v[6] = {{cx - hw - m, cy - hh - m, -hw - m, -hh - m, c.r, c.g, c.b, c.a},
               {cx + hw + m, cy - hh - m,  hw + m, -hh - m, c.r, c.g, c.b, c.a},
               {cx + hw + m, cy + hh + m,  hw + m,  hh + m, c.r, c.g, c.b, c.a},
@@ -639,5 +640,33 @@ void Renderer::flush() {
     verts_.clear();
 }
 void Renderer::end() { flush(); }
+
+void Renderer::grab(int slot) {
+    if (slot < 0 || slot > 1 || fb_w_ <= 0 || fb_h_ <= 0) return;
+    flush();
+    if (!grab_tex_[slot]) {
+        glGenTextures(1, &grab_tex_[slot]);
+        glBindTexture(GL_TEXTURE_2D, grab_tex_[slot]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    } else glBindTexture(GL_TEXTURE_2D, grab_tex_[slot]);
+    if (grab_w_[slot] != fb_w_ || grab_h_[slot] != fb_h_) {   // RGB: the window has no alpha to copy
+        glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 0, 0, fb_w_, fb_h_, 0);
+        grab_w_[slot] = fb_w_; grab_h_[slot] = fb_h_;
+    } else glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, fb_w_, fb_h_);
+    cur_tex_ = ~0u;   // force the next set_texture to rebind
+}
+
+void Renderer::draw_grab(int slot, const Rect& s, const Rect& d, float a) {
+    if (!grabbed(slot) || a <= 0) return;
+    const float W = (float)grab_w_[slot], H = (float)grab_h_[slot];
+    float u0 = s.x / W, u1 = (s.x + s.w) / W, v0 = 1 - s.y / H, v1 = 1 - (s.y + s.h) / H;   // rows are bottom-up
+    Color c{1, 1, 1, a};
+    set_texture(grab_tex_[slot]);
+    push(d.x, d.y, u0, v0, c);       push(d.x + d.w, d.y, u1, v0, c);   push(d.x + d.w, d.y + d.h, u1, v1, c);
+    push(d.x, d.y, u0, v0, c);       push(d.x + d.w, d.y + d.h, u1, v1, c); push(d.x, d.y + d.h, u0, v1, c);
+}
 
 } // namespace gfx

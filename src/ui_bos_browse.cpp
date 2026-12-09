@@ -63,6 +63,10 @@ void App::design_thumb(gfx::Renderer& rn, const yt::SearchResult& v, const gfx::
     if (url.empty() && v.is_channel()) url = chan_meta_.avatar(v.channel_id);
     if (!url.empty()) thumbs_.request(url);
     if (auto* tex = url.empty() ? nullptr : thumbs_.get(url)) {
+        if (unsigned b = thumbs_.born(url)) {   // a picture that just came: it fades in (150 ms), no pop
+            unsigned age = SDL_GetTicks() - b, ms = mo::dur(150);
+            if (age < ms) { tint.a = alpha * mo::smooth((float)age / (float)ms); mo::keep(ms - age); }
+        }
         if (v.is_channel()) {
             float av = tr.h * 0.82f;
             gfx::Rect ar{tr.x + (tr.w - av) / 2, tr.y + (tr.h - av) / 2, av, av};
@@ -111,7 +115,7 @@ void App::design_card(gfx::Renderer& rn, int i, float x, float ty, float cardw, 
     gfx::Rect tr = foc ? gfx::Rect{x - cardw * 0.02f, ty - thumbh * 0.02f, cardw * 1.04f, thumbh * 1.04f}
                        : gfx::Rect{x, ty, cardw, thumbh};
     design_thumb(rn, v, tr, rad, 1.f);
-    if (foc) design_ring(rn, tr, rad);
+    if (foc && card_ring_) design_ring(rn, tr, rad);
     const gfx::Font &cf = dz(DZ_CARD), &tf = dz(foc ? DZ_CARD_FOC : DZ_CARD), &mf = dz(DZ_META);
     std::string title = v.is_post() ? v.title.substr(0, v.title.find('\n')) : v.title;
     float ly = ty + thumbh + 12 * u;
@@ -188,15 +192,25 @@ void App::design_browse_top(gfx::Renderer& rn, float cx0) {
         for (int i = 0; i < 5; ++i) words += dz(i == active ? DZ_CHIP_SEL : DZ_CHIP).text_width(i18n::tr(tabs[i]));
         // padding 22 as drawn; less when the five do not fit, down to 12
         float padx = std::max(12 * u, std::min(22 * u, (right - chip_x - words - 4 * 10 * u) / 10));
-        for (int i = 0; i < 5; ++i) {
+        float xs[5], ws[5];
+        int shown = 0;
+        for (int i = 0; i < 5; ++i) {   // the chips first, then the white pill (it glides, 150 ms), then the words
+            const gfx::Font& f = dz(i == active ? DZ_CHIP_SEL : DZ_CHIP);
+            float cw = f.text_width(i18n::tr(tabs[i])) + 2 * padx;
+            if (chip_x + cw > right) break;
+            rn.round_rect({chip_x, cy, cw, ch}, 24 * u, kSurf);
+            xs[i] = chip_x; ws[i] = cw; shown = i + 1;
+            chip_x += cw + 10 * u;
+        }
+        if (active >= 0 && active < shown) {
+            long set = channel_tabs_active() ? 1 : search_tabs_active() ? 2 : 3;
+            mo::Box b = g_chip_.at(set, active, {xs[active], cy, ws[active], ch});
+            rn.round_rect({b.x, b.y, b.w, b.h}, 24 * u, kWhite);
+        }
+        for (int i = 0; i < shown; ++i) {
             bool st = i == active;
             const gfx::Font& f = dz(st ? DZ_CHIP_SEL : DZ_CHIP);
-            const char* label = i18n::tr(tabs[i]);
-            float cw = f.text_width(label) + 2 * padx;
-            if (chip_x + cw > right) break;
-            rn.round_rect({chip_x, cy, cw, ch}, 24 * u, st ? kWhite : kSurf);
-            rn.text(f, label, chip_x + padx, cy + (ch - f.line_height()) / 2, st ? kBg : kText2);
-            chip_x += cw + 10 * u;
+            rn.text(f, i18n::tr(tabs[i]), xs[i] + padx, cy + (ch - f.line_height()) / 2, st ? kBg : kText2);
         }
     } else {
         std::string page = in_channel_view_ ? query_ : tr_view_label(view_label_);
@@ -469,27 +483,31 @@ void App::design_sheet(gfx::Renderer& rn, const std::string& heading, const std:
     bos_refresh();
     const int W = win_->width(), H = win_->height();
     const float u = H / 768.f, bottom = H - 64 * u, rh = 88 * u, padx = 40 * u;
-    rn.quad({0, 64 * u, (float)W, bottom - 64 * u}, kBg.with_a(0.6f));
+    float k_in = ap_sheet_.k(220);
+    rn.quad({0, 64 * u, (float)W, bottom - 64 * u}, kBg.with_a(0.6f * k_in));
     const gfx::Font &hf = dz(DZ_SHEET_T), &nf = dz(DZ_SHEET_M);
     int n = (int)rows.size();
     float head = 24 * u + hf.line_height() + (note.empty() ? 0 : nf.line_height()) + 16 * u;
     float max_list = bottom - 104 * u - head - 28 * u;
     int vis = std::max(1, std::min(n, (int)(max_list / rh)));
     float sh = head + vis * rh + 28 * u, top = bottom - sh;
+    rn.set_xform(0, (1 - k_in) * (sh + 40 * u));
     rn.round_rect({0, top, (float)W, sh + 40 * u}, 32 * u, kSurf);
-    rn.quad({0, bottom, (float)W, (float)H - bottom}, kBg);
     rn.text(hf, hf.ellipsize(heading, W - 2 * padx), padx, top + 24 * u, kWhite);
     if (!note.empty()) rn.text(nf, nf.ellipsize(note, W - 2 * padx), padx, top + 24 * u + hf.line_height(), kText2);
     int first = n > vis ? std::min(std::max(0, sel - vis / 2), n - vis) : 0;
     float y = top + head;
+    if (sel >= first && sel < first + vis) {
+        gfx::Rect r{padx - 8 * u, y + (sel - first) * rh, W - 2 * padx + 16 * u, rh};
+        float dw = r.w * 0.02f, dh = r.h * 0.02f;
+        focus_fill(rn, g_sheet_, (long)std::hash<std::string>{}(heading), sel,
+                   {r.x - dw, r.y - dh, r.w + 2 * dw, r.h + 2 * dh}, 22 * u);
+    }
     for (int k = 0; k < vis && first + k < n; ++k) {
         int i = first + k;
         gfx::Rect r{padx - 8 * u, y + k * rh, W - 2 * padx + 16 * u, rh};
         bool foc = i == sel;
-        if (foc) {
-            float dw = r.w * 0.02f, dh = r.h * 0.02f;
-            rn.round_rect({r.x - dw, r.y - dh, r.w + 2 * dw, r.h + 2 * dh}, 22 * u, bos_.focus);
-        } else if (k + 1 < vis && i + 1 < n) rn.quad({r.x + 28 * u, r.y + r.h - 1, r.w - 28 * u, std::max(1.f, u)}, kSep);
+        if (!foc && k + 1 < vis && i + 1 < n && i + 1 != sel) rn.quad({r.x + 28 * u, r.y + r.h - 1, r.w - 28 * u, std::max(1.f, u)}, kSep);
         gfx::Color tc = foc ? bos_.onfocus : rows[i].danger ? kDanger : kWhite;
         const gfx::Font &lf = dz(foc ? DZ_SET_LABEL_F : DZ_SET_LABEL), &vf = dz(DZ_SET_VALUE);
         float lx = r.x + 28 * u, rx = r.x + r.w - 24 * u, cy = r.y + r.h / 2;
@@ -504,6 +522,8 @@ void App::design_sheet(gfx::Renderer& rn, const std::string& heading, const std:
         }
         rn.text(lf, lf.ellipsize(rows[i].label, rx - lx), lx, cy - lf.line_height() / 2, tc);
     }
+    rn.set_xform(0, 0);
+    rn.quad({0, bottom, (float)W, (float)H - bottom}, kBg);   // the sheet goes under the hint bar
     design_hint_bar(rn, right, left);
 }
 

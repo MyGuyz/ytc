@@ -145,7 +145,18 @@ public:
     // A rounded outline: `thickness` wide just inside r, smooth edges at any size (no overpaint).
     void ring(const Rect& r, float radius, float thickness, Color c);
     void end();                            // flush
+    // Motion (DESIGN §5.7): everything drawn after this is moved by (dx, dy) and its alpha multiplied by a,
+    // until set back (0, 0, 1). For sliding a sheet, a drawer or a page without drawing it twice.
+    void set_xform(float dx, float dy, float a = 1) { ox_ = dx; oy_ = dy; oa_ = a; }
+    // The frame drawn so far, copied into picture `slot` (0 or 1) on the GPU (a page change slides two of them).
+    void grab(int slot);
+    bool grabbed(int slot) const { return slot >= 0 && slot < 2 && grab_tex_[slot] != 0; }
+    // Part of a grabbed picture: src in screen pixels, drawn at dst (with set_xform), alpha a.
+    void draw_grab(int slot, const Rect& src, const Rect& dst, float a);
 private:
+    float ox_ = 0, oy_ = 0, oa_ = 1;
+    unsigned grab_tex_[2] = {0, 0};
+    int grab_w_[2] = {0, 0}, grab_h_[2] = {0, 0};
     void corner(const Rect& r, float radius, int which, const Texture& t, Color c);
     std::unique_ptr<Texture> disc_, notch_;   // 128px circle coverage and its inverse
     struct V { float x, y, u, v; float r, g, b, a; };

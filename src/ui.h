@@ -3,6 +3,7 @@
 // run interactively (KMSDRM on device) or headless (offscreen) for screenshots.
 #pragma once
 #include "gfx.h"
+#include "motion.h"
 #include "innertube.h"
 #include "i18n.h"
 #include "cast.h"
@@ -45,7 +46,14 @@ public:
     void request(const std::string& url);          // idempotent
     gfx::Texture* get(const std::string& url);      // nullptr until ready
     void pump(int max_uploads = 2);                 // GL-thread: upload decoded
+    bool busy() const { return outstanding_ > 0; }  // pictures asked for, not in yet
+    unsigned born(const std::string& url) const {   // when it arrived (0: long ago / unknown)
+        auto it = born_.find(url);
+        return it == born_.end() ? 0 : it->second;
+    }
 private:
+    std::atomic<int> outstanding_{0};
+    std::unordered_map<std::string, unsigned> born_;
     struct Pending { std::string url; std::vector<uint8_t> bytes; bool ok; };
     void worker();
     void evict_lru();                               // GL-thread: cap resident textures
@@ -130,6 +138,10 @@ public:
     // Input actions (mapped from SDL events by the caller).
     enum class Action { None, Up, Down, Left, Right, Select, Back, Search, Menu, Sort };
     void input(Action a);
+    // DESIGN §5.7: false while nothing on the screen can change (the main loop then draws nothing)
+    bool wants_frame();
+    unsigned status_sig();             // what the status bar shows (mute, the minute): a change redraws
+    void sfx_button(int sdl_button);   // a press handled outside input() (the keyboard, START, L1/R1): its sound
 
     // Text entry (from a physical keyboard, in Search mode).
     void input_text(const std::string& utf8);
@@ -963,6 +975,30 @@ private:
     bool held_ = false;
     int wrap_step(int& sel, int n, int dir);
     void grid_step(int& sel, int n, int cols, Action a);
+
+    // ---- motion and sounds (DESIGN §5.7, §5.10) ----
+    void input_(Action a);
+    int input_depth_ = 0;
+    int sfx_next_ = 0;                 // the sound of the press being handled (BosSfx)
+    Action last_action_ = Action::None;
+    mo::Bump bump_;                    // the end of a list
+    mo::Glide g_ring_, g_drawer_, g_menu_drawer_, g_set_l_, g_set_r_, g_sheet_, g_tiles_, g_chip_;
+    mo::Appear ap_drawer_, ap_sheet_, ap_panel_;
+    mo::Tween shelves_tw_;
+    std::vector<mo::Tween> shelf_tw_;
+    bool card_ring_ = true, row_fill_ = true;   // false: the caller draws the focus (it glides)
+    mo::Box glide(mo::Glide& g, long ctx, long key, mo::Box target);   // + the bump
+    void focus_fill(gfx::Renderer& rn, mo::Glide& g, long ctx, long key, const gfx::Rect& r, float radius);
+    // a page change (§5.7 "Push a page"): the last frame and the new page's first, slid 40 px over 320 ms
+    std::string page_key() const;
+    std::string pt_key_;
+    bool pt_prev_browse_ = false, pt_need_new_ = false;
+    unsigned pt_t0_ = 0;
+    int pt_dir_ = 1;
+    bool render_transition(gfx::Renderer& rn);
+    void render_live(gfx::Renderer& rn);
+    unsigned toast_t0_ = 0;
+    std::string toast_shown_;
     bool kb_sym_ = false;      // the #+= symbols page
     void kb_clamp();
 

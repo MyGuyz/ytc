@@ -7,6 +7,7 @@
 #include "remux.h"
 #include "bgaudio.h"
 #include "ui.h"
+#include "sfx.h"
 #include "i18n.h"
 #include "innertube.h"
 #include "http.h"
@@ -1185,9 +1186,18 @@ int main(int argc, char** argv) {
     bool bs_held = false; Uint32 bs_start = 0, bs_last = 0;
     const bool fps_log = std::getenv("YTC_FPS") != nullptr;
     Uint64 frame_last = SDL_GetPerformanceCounter(); double frame_sum = 0, frame_max = 0, render_sum = 0, swap_sum = 0; int frame_n = 0;
+    app.status_sig();            // reads the theme and the menu sounds' level
+    BOS_sfxInit();               // the OS's menu sounds (§5.10), opened ahead so the first press sounds
+    // DESIGN §5.7: draw nothing while nothing changes (it drew 60 frames a second on a still page: 84 % of a core).
+    // A frame is drawn after any event, while the app wants frames, for 400 ms after either (what eases out by
+    // itself), when the status bar changes (mute, the minute) and once every 2 s whatever happens.
+    Uint32 settle_until = 0, last_draw = 0;
+    unsigned last_sig = 0;
     while (running) {
         SDL_Event e;
+        bool had_event = false;
         while (SDL_PollEvent(&e)) {
+            had_event = true;
             if (e.type == SDL_QUIT) { running = false; }
             else if (e.type == SDL_WINDOWEVENT &&
                      (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
@@ -1244,6 +1254,7 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr, "gamepad button: %s\n",
                         SDL_GameControllerGetStringForButton((SDL_GameControllerButton)b));
                 if (app.mode() == M::Search && !app.menu_open() && app.kb_pad(b)) {
+                    app.sfx_button(b);   // the keyboard's keys make the OS's sounds too
                     if (b == SDL_CONTROLLER_BUTTON_B) { bs_held = true; bs_start = bs_last = SDL_GetTicks(); }
                     continue;
                 }
@@ -1252,13 +1263,13 @@ int main(int argc, char** argv) {
                 else if (b == SDL_CONTROLLER_BUTTON_X) app.input(A::Sort);      // X = sort (comments)
                 else if (b == SDL_CONTROLLER_BUTTON_BACK) app.input(A::Menu);   // Select btn = options
                 else if (b == SDL_CONTROLLER_BUTTON_START) {                    // Start = top-level menu
-                    if (app.menu_open()) app.input(A::Back); else app.open_main_menu();
+                    if (app.menu_open()) app.input(A::Back); else { app.sfx_button(b); app.open_main_menu(); }
                 }
                 else if (b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
-                    if (app.mode() == M::Playing) app.seek_chapter(-1); else app.cycle_tab(-1);
+                    if (app.mode() == M::Playing) app.seek_chapter(-1); else { app.sfx_button(b); app.cycle_tab(-1); }
                 }
                 else if (b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
-                    if (app.mode() == M::Playing) app.seek_chapter(+1); else app.cycle_tab(+1);
+                    if (app.mode() == M::Playing) app.seek_chapter(+1); else { app.sfx_button(b); app.cycle_tab(+1); }
                 }
                 else handle(map_button(b));
                 start_hold(b);   // begin hold-to-seek / hold-to-navigate as appropriate
@@ -1341,6 +1352,16 @@ int main(int argc, char** argv) {
         }
         app.pump_async();
         if (app.screen_dark()) { SDL_Delay(100); continue; }   // screen off: audio only, draw nothing
+        {
+            Uint32 nowt = SDL_GetTicks();
+            if (had_event || seek_dir || nav_action != A::None || bs_held || app.wants_frame())
+                settle_until = nowt + 400;
+            unsigned sig = app.status_sig();
+            bool draw = (int)(settle_until - nowt) > 0 || sig != last_sig || nowt - last_draw >= 2000;
+            if (!draw) { SDL_Delay(16); continue; }
+            last_sig = sig;
+            last_draw = nowt;
+        }
         Uint64 r0 = SDL_GetPerformanceCounter();
         app.render(rn);
         Uint64 r1 = SDL_GetPerformanceCounter();
@@ -1362,6 +1383,7 @@ int main(int argc, char** argv) {
             }
         }
     }
+    BOS_sfxQuit(200);
     app.exit_to_background(false);   // Brick OS: "Keep playing after exit"
     SDL_StopTextInput();
     if (pad) SDL_GameControllerClose(pad);

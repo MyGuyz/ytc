@@ -2,6 +2,11 @@
 // the status bar, the hint bar, the toast, the focus ring and the drawer. Sizes are the 1024x768 mockup's px.
 #include <algorithm>
 #include "ui.h"
+#include "sfx.h"
+#ifdef __linux__
+#include <dlfcn.h>
+#include <sys/stat.h>
+#endif
 #include "platform.h"
 #include "i18n.h"
 #include <SDL.h>
@@ -43,7 +48,7 @@ void App::bos_refresh() {
     bos_read_ms_ = now ? now : 1;
     static const char* keys[10] = {"themefocus", "themefocustext", "themeprimary", "themeprimarytext", "themehint",
                                    "themehinttext", "themeicon", "themebg", "themepreset", "themecustom"};
-    int th[10] = {-1, 0, -1, 0, -1, 0, 0, 0, 0, 0}, bits = 63, c24 = 1;
+    int th[10] = {-1, 0, -1, 0, -1, 0, 0, 0, 0, 0}, bits = 63, c24 = 1, snd = 1, pack = 0;
     std::ifstream f("/mnt/SDCARD/.userdata/shared/minuisettings.txt");
     std::string line;
     while (std::getline(f, line)) {
@@ -55,6 +60,8 @@ void App::bos_refresh() {
             if (k == keys[i]) th[i] = (int)v;
         if (k == "statusbar") bits = (int)v & 63;
         else if (k == "clock24h") c24 = (int)v;
+        else if (k == "menusounds") snd = (int)v;          // Settings › เสียงเมนู (0 off, 1 soft, 2 normal)
+        else if (k == "menusoundpack") pack = (int)v;      // ชุดเสียง
     }
     static const uint32_t P[6][2] = {{0xF2F2F7, 0x4A9BFF}, {0x64B5FF, 0x64B5FF}, {0xFF8FC0, 0xFF6FAE},
                                      {0x5EE08A, 0x30D158}, {0xFFB04A, 0xFF9F0A}, {0xC79BFF, 0xBF5AF2}};
@@ -73,6 +80,8 @@ void App::bos_refresh() {
     bos_.primary = gfx::Color::rgb(prim); bos_.onprimary = gfx::Color::rgb(onp);
     bos_.hint = gfx::Color::rgb(hint); bos_.onhint = gfx::Color::rgb(onh);
     bos_.bar_bits = bits; bos_.clock24 = c24 != 0;
+    ytc_sfx_vol = snd < 0 ? 0 : snd > 2 ? 2 : snd;
+    ytc_sfx_pack = pack < 0 || pack > 2 ? 0 : pack;
 }
 
 // The OS's line icons (white, tinted when drawn): YTC's own 64 px copies first, then the OS's
@@ -94,6 +103,38 @@ void App::bos_icon(gfx::Renderer& rn, const char* name, float x, float y, float 
 
 // §5.1: 64 high; the page's name left (30/600); right to left the battery (46x24 glyph, % in its colour, a bolt
 // while charging), the clock, WiFi while connected — each as ตั้งค่า › หน้าตา › แถบสถานะ says
+// The OS's mute icon rule (§5.1): the speaker muted, or the volume at 0. Read from the OS's shared settings
+// (libmsettings, the keymon's copy in shared memory; never created here).
+static bool sys_muted() {
+#ifdef __linux__
+    static int (*mute)() = nullptr;
+    static int (*vol)() = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        struct stat st;
+        if (stat("/dev/shm/SharedSettings", &st) == 0) {
+            if (void* h = dlopen("libmsettings.so", RTLD_NOW | RTLD_LOCAL)) {
+                auto init = (void (*)())dlsym(h, "InitSettingsNoApply");
+                mute = (int (*)())dlsym(h, "GetSpeakerMute");
+                vol = (int (*)())dlsym(h, "GetVolume");
+                if (init && mute && vol) init();
+                else mute = vol = nullptr;
+            }
+        }
+    }
+    return mute && vol && (mute() || vol() == 0);
+#else
+    return false;
+#endif
+}
+
+unsigned App::status_sig() {
+    bos_refresh();
+    unsigned m = (bos_.bar_bits & 4) && sys_muted() ? 1u : 0u;
+    return m | (unsigned)(time(nullptr) / 60) << 1;
+}
+
 void App::design_status_bar(gfx::Renderer& rn, const std::string& title, float alpha, bool band, float dy) {
     bos_refresh();
     const int W = win_->width();
@@ -157,6 +198,10 @@ void App::design_status_bar(gfx::Renderer& rn, const std::string& title, float a
         x -= 22 * u + 32 * u;
         bos_icon(rn, "wifi", x, cy - 16 * u, 32 * u, kWhite);
     }
+    if ((bos_.bar_bits & 4) && sys_muted()) {   // mute, left of WiFi (the OS's order)
+        x -= 22 * u + 32 * u;
+        bos_icon(rn, "mute", x, cy - 16 * u, 32 * u, kWhite);
+    }
 }
 
 // §5.2: 64 high; A B X Y a 40 circle (24/700), other buttons a pill (22/700, radius 10), in the hint colour;
@@ -214,14 +259,22 @@ void App::design_hint_bar(gfx::Renderer& rn, const Hints& right, const Hints& le
 
 // §5.9 toast: a pill (surface2, radius 28, 26 text) centred above the hint bar
 void App::design_toast(gfx::Renderer& rn) {
-    if (status_msg_.empty() || SDL_GetTicks() >= status_until_) return;
+    unsigned now = SDL_GetTicks();
+    if (status_msg_.empty() || now >= status_until_) { toast_shown_.clear(); return; }
+    if (status_msg_ != toast_shown_) {   // a new message: it comes in again
+        if (toast_shown_.empty()) toast_t0_ = now;
+        toast_shown_ = status_msg_;
+    }
     const int W = win_->width(), H = win_->height();
     const float u = H / 768.f;
+    float in = mo::out((float)(now - toast_t0_) / (float)mo::dur(180));
+    float a = in * mo::clamp01((float)(status_until_ - now) / (float)mo::dur(200));
     const gfx::Font& f = dz(DZ_TOAST);
     std::string msg = f.ellipsize(status_msg_, W - 160 * u);
-    float bw = f.text_width(msg) + 56 * u, bh = 56 * u, bx = (W - bw) / 2, by = H - 64 * u - 20 * u - bh;
-    rn.round_rect({bx, by, bw, bh}, bh / 2, gfx::Color::rgb(0x2C2C30));
-    rn.text(f, msg, bx + 28 * u, by + (bh - f.line_height()) / 2, kWhite);
+    float bw = f.text_width(msg) + 56 * u, bh = 56 * u, bx = (W - bw) / 2,
+          by = H - 64 * u - 20 * u - bh + 8 * u * (1 - in);
+    rn.round_rect({bx, by, bw, bh}, bh / 2, gfx::Color::rgb(0x2C2C30).with_a(a));
+    rn.text(f, msg, bx + 28 * u, by + (bh - f.line_height()) / 2, kWhite.with_a(a));
 }
 
 // §4 pictures: a 4 px ring in the focus colour outside a 4 px gap
@@ -236,22 +289,26 @@ void App::design_drawer(gfx::Renderer& rn, const std::vector<std::pair<const cha
     bos_refresh();
     const int W = win_->width(), H = win_->height();
     const float u = H / 768.f, top = 64 * u, bottom = H - 64 * u;
-    rn.quad({0, top, (float)W, bottom - top}, kBg.with_a(0.6f));
     float pw = 412 * u, rh = 72 * u;
+    float k_in = ap_drawer_.k(220);   // §5.7: from the left, 220 ms, the page behind dims to 60 %
+    rn.quad({0, top, (float)W, bottom - top}, kBg.with_a(0.6f * k_in));
+    rn.set_xform(-(1 - k_in) * (pw + 40 * u), 0);
     rn.round_rect({-40 * u, top, pw + 40 * u, bottom - top}, 28 * u, gfx::Color::rgb(0x1C1C1F));
     int n = (int)rows.size();
     int vis = std::max(1, (int)((bottom - top - 32 * u) / rh));
     int first = n > vis ? std::min(std::max(0, sel - vis / 2), n - vis) : 0;
     const gfx::Font& f = dz(DZ_DRAWER);
+    if (sel >= first && sel < first + vis)
+        focus_fill(rn, current < 0 ? g_menu_drawer_ : g_drawer_, n, sel, {8 * u, top + 16 * u + (sel - first) * rh, pw - 16 * u, rh - 2 * u}, 16 * u);
     for (int k = 0; k < vis && first + k < n; ++k) {
         int i = first + k;
         float y = top + 16 * u + k * rh;
         bool hot = i == sel;
-        if (hot) rn.round_rect({8 * u, y, pw - 16 * u, rh - 2 * u}, 16 * u, bos_.focus);
         gfx::Color c = hot ? bos_.onfocus : (i == current ? kWhite : gfx::Color::rgb(0xF2F2F7));
         bos_icon(rn, rows[i].first, 36 * u, y + (rh - 30 * u) / 2, 30 * u, c);
         rn.text(f, f.ellipsize(rows[i].second, pw - 120 * u), 88 * u, y + (rh - f.line_height()) / 2, c);
     }
+    rn.set_xform(0, 0);
 }
 
 }  // namespace ui

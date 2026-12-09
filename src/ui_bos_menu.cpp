@@ -42,10 +42,10 @@ bool App::settings_page() const {
 // On/Off; "‹ value ›" while focused; a chevron for a row that opens a page. Focused: the focus colour x1.04.
 void App::design_menu_row(gfx::Renderer& rn, const MenuItem& it, gfx::Rect r, bool foc, bool sep) {
     const float u = win_->height() / 768.f;
-    if (foc) {
+    if (foc && row_fill_) {
         float dw = r.w * 0.02f, dh = r.h * 0.02f;
         rn.round_rect({r.x - dw, r.y - dh, r.w + 2 * dw, r.h + 2 * dh}, 22 * u, bos_.focus);
-    } else if (sep) rn.quad({r.x + 28 * u, r.y + r.h - 1, r.w - 28 * u, std::max(1.f, u)}, kSep);
+    } else if (!foc && sep) rn.quad({r.x + 28 * u, r.y + r.h - 1, r.w - 28 * u, std::max(1.f, u)}, kSep);
     gfx::Color tc = foc ? bos_.onfocus : kWhite, vc = foc ? bos_.onfocus : kText2;
     std::string label, value;
     bool val = is_value_action(it.action);
@@ -96,7 +96,8 @@ void App::render_options_sheet(gfx::Renderer& rn) {
     const int W = win_->width(), H = win_->height();
     const float u = H / 768.f, bottom = H - 64 * u;
     rn.begin(W, H);
-    rn.quad({0, 64 * u, (float)W, bottom - 64 * u}, kBg.with_a(0.6f));
+    float k_in = ap_sheet_.k(220);   // §5.7 sheet: up from the hint bar, 220 ms, the dim deepens to 60 %
+    rn.quad({0, 64 * u, (float)W, bottom - 64 * u}, kBg.with_a(0.6f * k_in));
     const yt::SearchResult& t = menu_target_;
     bool head = !t.title.empty();
     int n = (int)menu_items_.size(), rows = (n + 1) / 2;
@@ -105,8 +106,8 @@ void App::render_options_sheet(gfx::Renderer& rn) {
     float grid_h = vis_rows * th + (vis_rows - 1) * gy;
     float sh = 24 * u + (head ? 90 * u + 20 * u : 0) + grid_h + 28 * u;
     float top = bottom - sh;
+    rn.set_xform(0, (1 - k_in) * (sh + 40 * u));
     rn.round_rect({0, top, (float)W, sh + 40 * u}, 32 * u, kSurf);
-    rn.quad({0, bottom, (float)W, (float)H - bottom}, kBg);
     float y = top + 24 * u;
     if (head) {
         gfx::Rect tr{padx, y, 160 * u, 90 * u};
@@ -134,6 +135,17 @@ void App::render_options_sheet(gfx::Renderer& rn) {
     int first = rows > vis_rows ? std::min(std::max(0, sel_row - vis_rows / 2), rows - vis_rows) : 0;
     float tw = (W - 2 * padx - gx) / 2;
     const gfx::Font& f = dz(DZ_TILE);
+    for (int k = 0; k < vis_rows * 2; ++k) {   // the tiles, then the focus gliding over them, then their words
+        int i = first * 2 + k;
+        if (i >= n) break;
+        rn.round_rect({padx + (k % 2) * (tw + gx), y + (k / 2) * (th + gy), tw, th}, 22 * u, kSurf2);
+    }
+    if (menu_sel_ >= first * 2 && menu_sel_ < std::min(n, (first + vis_rows) * 2)) {
+        int k = menu_sel_ - first * 2;
+        gfx::Rect r{padx + (k % 2) * (tw + gx), y + (k / 2) * (th + gy), tw, th};
+        float dw = r.w * 0.02f, dh = r.h * 0.02f;
+        focus_fill(rn, g_tiles_, n, menu_sel_, {r.x - dw, r.y - dh, r.w + 2 * dw, r.h + 2 * dh}, 22 * u);
+    }
     for (int k = 0; k < vis_rows * 2; ++k) {
         int i = first * 2 + k;
         if (i >= n) break;
@@ -168,10 +180,6 @@ void App::render_options_sheet(gfx::Renderer& rn) {
         if (danger) col = 0xFF453A;
         gfx::Color tc = foc ? bos_.onfocus : danger ? kDanger : kWhite;
         gfx::Color icol = foc ? bos_.onfocus : gfx::Color::rgb(col);
-        if (foc) {
-            float dw = r.w * 0.02f, dh = r.h * 0.02f;
-            rn.round_rect({r.x - dw, r.y - dh, r.w + 2 * dw, r.h + 2 * dh}, 22 * u, bos_.focus);
-        } else rn.round_rect(r, 22 * u, kSurf2);
         bos_icon(rn, ic, r.x + 22 * u, r.y + (th - 30 * u) / 2, 30 * u, icol);
         std::string label = it.label;
         float lend = r.x + r.w - 20 * u;
@@ -190,6 +198,8 @@ void App::render_options_sheet(gfx::Renderer& rn) {
         float lx = r.x + 22 * u + 30 * u + 16 * u;
         rn.text(f, f.ellipsize(label, lend - lx), lx, r.y + (th - f.line_height()) / 2, tc);
     }
+    rn.set_xform(0, 0);
+    rn.quad({0, bottom, (float)W, (float)H - bottom}, kBg);   // the sheet goes under the hint bar
     bool val = menu_sel_ < n && is_value_action(menu_items_[menu_sel_].action);
     design_hint_bar(rn, {{"A", i18n::tr(S::HintSelect)}, {"B", i18n::tr(S::HintClose)}},
                     val ? Hints{{"\xE2\x86\x90\xE2\x86\x92", i18n::tr(S::HintChange)}} : Hints{});
@@ -203,7 +213,8 @@ void App::render_list_sheet(gfx::Renderer& rn) {
     const int W = win_->width(), H = win_->height();
     const float u = H / 768.f, bottom = H - 64 * u;
     rn.begin(W, H);
-    rn.quad({0, 64 * u, (float)W, bottom - 64 * u}, kBg.with_a(0.6f));
+    float k_in = ap_sheet_.k(220);
+    rn.quad({0, 64 * u, (float)W, bottom - 64 * u}, kBg.with_a(0.6f * k_in));
     std::string heading = menu_kind_ == MenuKind::PlayerPlayback ? i18n::tr(S::SetPlaybackMenu)
                         : menu_kind_ == MenuKind::SearchFilters ? i18n::tr(S::MenuSearchFilters) : menu_target_.title;
     const gfx::Font& hf = dz(DZ_SHEET_T);
@@ -212,16 +223,25 @@ void App::render_list_sheet(gfx::Renderer& rn) {
     float max_list = bottom - 104 * u - 24 * u - hf.line_height() - 16 * u - 28 * u;
     int vis = std::max(1, std::min(n, (int)(max_list / rh)));
     float sh = 24 * u + hf.line_height() + 16 * u + vis * rh + 28 * u, top = bottom - sh;
+    rn.set_xform(0, (1 - k_in) * (sh + 40 * u));
     rn.round_rect({0, top, (float)W, sh + 40 * u}, 32 * u, kSurf);
-    rn.quad({0, bottom, (float)W, (float)H - bottom}, kBg);
     rn.text(hf, hf.ellipsize(heading, W - 2 * padx), padx, top + 24 * u, kWhite);
     int first = n > vis ? std::min(std::max(0, menu_sel_ - vis / 2), n - vis) : 0;
     float y = top + 24 * u + hf.line_height() + 16 * u;
+    if (menu_sel_ >= first && menu_sel_ < first + vis) {
+        gfx::Rect r{padx - 8 * u, y + (menu_sel_ - first) * rh, W - 2 * padx + 16 * u, rh};
+        float dw = r.w * 0.02f, dh = r.h * 0.02f;
+        focus_fill(rn, g_sheet_, 1000 + (long)menu_kind_, menu_sel_, {r.x - dw, r.y - dh, r.w + 2 * dw, r.h + 2 * dh}, 22 * u);
+    }
+    row_fill_ = false;
     for (int k = 0; k < vis && first + k < n; ++k) {
         int i = first + k;
         design_menu_row(rn, menu_items_[i], {padx - 8 * u, y + k * rh, W - 2 * padx + 16 * u, rh}, i == menu_sel_,
-                        k + 1 < vis && first + k + 1 < n);
+                        k + 1 < vis && first + k + 1 < n && i + 1 != menu_sel_);
     }
+    row_fill_ = true;
+    rn.set_xform(0, 0);
+    rn.quad({0, bottom, (float)W, (float)H - bottom}, kBg);
     bool val = menu_sel_ < n && is_value_action(menu_items_[menu_sel_].action);
     Hints right;
     if (menu_kind_ != MenuKind::SearchFilters) right.push_back({"A", i18n::tr(S::HintSelect)});
@@ -251,12 +271,15 @@ void App::render_settings_page(gfx::Renderer& rn) {
     const float lx = 24 * u, lw = 380 * u, lrh = 80 * u;
     rn.round_rect({lx, top, lw, 7 * lrh}, 24 * u, kSurf);
     const gfx::Font &cf = dz(DZ_SET_LABEL), &cff = dz(DZ_SET_LABEL_F);
+    if (top_level && menu_sel_ >= 0 && menu_sel_ < 7) {
+        gfx::Rect r{lx, top + menu_sel_ * lrh, lw, lrh};
+        float dw = r.w * 0.02f, dh = r.h * 0.02f;
+        focus_fill(rn, g_set_l_, 1, menu_sel_, {r.x - dw, r.y - dh, r.w + 2 * dw, r.h + 2 * dh}, 20 * u);
+    }
     for (int i = 0; i < 7; ++i) {
         gfx::Rect r{lx, top + i * lrh, lw, lrh};
         bool foc = top_level && i == menu_sel_, cur = !top_level && i == cat;
         if (foc) {
-            float dw = r.w * 0.02f, dh = r.h * 0.02f;
-            rn.round_rect({r.x - dw, r.y - dh, r.w + 2 * dw, r.h + 2 * dh}, 20 * u, bos_.focus);
         } else if (cur) rn.round_rect(r, 20 * u, kSurf2);
         else if (i < 6 && i + 1 != cat)
             rn.quad({r.x + 88 * u, r.y + lrh - 1, lw - 88 * u, std::max(1.f, u)}, kSep);
@@ -305,8 +328,16 @@ void App::render_settings_page(gfx::Renderer& rn) {
     int first = (n > vis && rsel >= 0) ? std::min(std::max(0, rsel - vis / 2), n - vis) : 0;
     int shown = std::min(vis, n - first);
     if (shown > 0) rn.round_rect({rx, gy, rw, shown * rh}, 24 * u, kSurf);
+    if (rsel >= first && rsel < first + shown) {
+        gfx::Rect r{rx, gy + (rsel - first) * rh, rw, rh};
+        float dw = r.w * 0.02f, dh = r.h * 0.02f;
+        focus_fill(rn, g_set_r_, (long)menu_kind_, rsel, {r.x - dw, r.y - dh, r.w + 2 * dw, r.h + 2 * dh}, 22 * u);
+    }
+    row_fill_ = false;
     for (int k = 0; k < shown; ++k)
-        design_menu_row(rn, rows[first + k], {rx, gy + k * rh, rw, rh}, first + k == rsel, k + 1 < shown);
+        design_menu_row(rn, rows[first + k], {rx, gy + k * rh, rw, rh}, first + k == rsel,
+                        k + 1 < shown && first + k + 1 != rsel);   // no line on the focus (it is drawn under)
+    row_fill_ = true;
     int n_items = (int)menu_items_.size();
     bool val = menu_sel_ < n_items && is_value_action(menu_items_[menu_sel_].action);
     Hints right;

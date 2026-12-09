@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "sfx.h"
 #include <csignal>
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -226,6 +227,7 @@ void ThumbCache::request(const std::string& url) {
     if (requested_.count(url)) return;
     requested_[url] = true;
     queue_.push_back(url);
+    ++outstanding_;
 }
 gfx::Texture* ThumbCache::get(const std::string& url) {
     auto it = tex_.find(url);
@@ -282,7 +284,8 @@ void ThumbCache::pump(int max_uploads) {
             t = gfx::Texture::from_encoded(p.bytes.data(), p.bytes.size());
         if (getenv("YTC_DEBUG"))
             std::fprintf(stderr, "[thumb] decode %.40s -> %s\n", p.url.c_str(), t ? "OK" : "FAIL");
-        if (t) { tex_[p.url] = std::move(t); used_[p.url] = ++tick_; }
+        --outstanding_;
+        if (t) { tex_[p.url] = std::move(t); used_[p.url] = ++tick_; born_[p.url] = mo::now(); mo::keep(mo::dur(150)); }
         else { std::lock_guard<std::mutex> lk(m_); requested_.erase(p.url); }  // failed -> allow retry
     }
     evict_lru();
@@ -2250,9 +2253,10 @@ void App::close_comments() {
 void App::design_side_panel(gfx::Renderer& rn, gfx::Rect& panel) {
     const int W = win_->width(), H = win_->height();
     const float u = H / 768.f;
-    rn.quad({0, 0, (float)W, (float)H}, dzc::bg.with_a(0.6f));
+    float k_in = ap_panel_.k(240);   // §5.7: from the right, 240 ms, over a dim that deepens
+    rn.quad({0, 0, (float)W, (float)H}, dzc::bg.with_a(0.6f * k_in));
     design_status_bar(rn);
-    panel = {W - 16*u - 640*u, 64*u, 640*u, H - 64*u - 76*u};
+    panel = {W - 16*u - 640*u + (1 - k_in) * 656*u, 64*u, 640*u, H - 64*u - 76*u};
     rn.round_rect(panel, 28*u, gfx::Color::rgb(0x1C1C1F));
 }
 
@@ -3437,7 +3441,39 @@ const yt::SearchResult* App::selected() const {
     if (sel_ < 0 || sel_ >= (int)results_.size()) return nullptr;
     return &results_[sel_];
 }
+// Every press makes the OS's sound (§5.10) unless the code handling it picks another (sfx_next_): A ok, B back,
+// directions move (held: softer), SELECT/START a sheet. Silent in the player (as in a game).
 void App::input(Action a) {
+    bool outer = input_depth_++ == 0;
+    bool silent = screen_dark_ || mode_ == Mode::Playing || mode_ == Mode::Loading;
+    if (outer) {
+        last_action_ = a;
+        switch (a) {
+            case Action::Select: sfx_next_ = BOS_SFX_OK; break;
+            case Action::Back:   sfx_next_ = BOS_SFX_BACK; break;
+            case Action::Menu:   sfx_next_ = BOS_SFX_OPEN; break;
+            case Action::None:   sfx_next_ = BOS_SFX_NONE; break;
+            default:             sfx_next_ = BOS_SFX_MOVE; break;
+        }
+    }
+    input_(a);
+    if (--input_depth_ == 0 && !silent && sfx_next_ != BOS_SFX_NONE) {
+        if (held_ && sfx_next_ == BOS_SFX_MOVE) BOS_sfxSoft(BOS_SFX_MOVE);
+        else BOS_sfx((BosSfx)sfx_next_);
+    }
+}
+
+void App::sfx_button(int b) {
+    if (screen_dark_ || mode_ == Mode::Playing || mode_ == Mode::Loading) return;
+    switch (b) {
+        case SDL_CONTROLLER_BUTTON_A: BOS_sfx(BOS_SFX_OK); break;
+        case SDL_CONTROLLER_BUTTON_B: BOS_sfx(BOS_SFX_BACK); break;
+        case SDL_CONTROLLER_BUTTON_START: case SDL_CONTROLLER_BUTTON_BACK: BOS_sfx(BOS_SFX_OPEN); break;
+        default: BOS_sfx(BOS_SFX_MOVE); break;
+    }
+}
+
+void App::input_(Action a) {
     if (screen_dark_) return;   // screen off (power tap): the buttons do nothing until it wakes
     // "Leave YouTube?" (B on Home): the first row leaves, the second stays
     if (quit_prompt_open_) {
@@ -4295,7 +4331,61 @@ std::vector<int> App::shorts_list() const {
     return r;
 }
 
+// The page on screen, as far as a page change goes (the channel, the search, the list, the rail's place)
+std::string App::page_key() const {
+    return view_label_ + "\x1f" + query_ + "\x1f" + (in_channel_view_ ? "c" + channel_info_.channel_id : std::string());
+}
+
 void App::render(gfx::Renderer& rn) {
+    ++mo::frame;
+    const unsigned now = mo::now();
+    bool browse = mode_ == Mode::Grid && view_mode_ == ViewMode::Shelves && !casting_;
+    std::string key = browse ? page_key() : std::string();
+    if (browse && pt_prev_browse_ && key != pt_key_ && rn.grabbed(0) && !pt_t0_) {
+        pt_t0_ = now ? now : 1;                       // a page change: slide the last frame and the new page
+        pt_dir_ = last_action_ == Action::Back ? -1 : 1;
+        pt_need_new_ = true;
+        shelves_tw_ = mo::Tween{};                    // the new page starts where it belongs
+        shelf_tw_.clear();
+        mo::keep(mo::dur(320));
+    } else if (pt_t0_ && (!browse || key != pt_key_)) pt_t0_ = 0;   // another change mid-way: no slide
+    if (browse) pt_key_ = key;
+    pt_prev_browse_ = browse;
+    if (pt_t0_ && render_transition(rn)) return;
+    render_live(rn);
+    if (browse) rn.grab(0);   // what is on the screen now: the old page of the next change
+}
+
+// §5.7 "Push a page": the background stays, the bars are the new page's; between them the old page goes 40 px
+// and fades over the first 40 %, the new one comes the last 40 px and fades in from 25 % (one curve, 320 ms).
+bool App::render_transition(gfx::Renderer& rn) {
+    const unsigned now = mo::now(), ms = mo::dur(320);
+    float t = (float)(now - pt_t0_) / (float)ms;
+    if (t >= 1) { pt_t0_ = 0; return false; }
+    const int W = win_->width(), H = win_->height();
+    const float u = H / 768.f, top = 64 * u, bot = H - 64 * u;
+    if (pt_need_new_) {   // the new page, drawn once
+        render_live(rn);
+        rn.grab(1);
+        pt_need_new_ = false;
+    }
+    float m = mo::std_curve(t), dir = (float)pt_dir_;
+    rn.begin(W, H);
+    rn.clear(dzc::bg);
+    gfx::Rect mid{0, top, (float)W, bot - top};
+    rn.set_xform(-dir * 40 * u * m, 0);
+    rn.draw_grab(0, mid, mid, 1 - mo::smooth(t / 0.4f));
+    rn.set_xform(dir * 40 * u * (1 - m), 0);
+    rn.draw_grab(1, mid, mid, mo::smooth((t - 0.25f) / 0.75f));
+    rn.set_xform(0, 0);
+    rn.draw_grab(1, {0, 0, (float)W, top}, {0, 0, (float)W, top}, 1);
+    rn.draw_grab(1, {0, bot, (float)W, H - bot}, {0, bot, (float)W, H - bot}, 1);
+    rn.end();
+    mo::keep(ms - (now - pt_t0_));
+    return true;
+}
+
+void App::render_live(gfx::Renderer& rn) {
     // The background sound's clip reopening (7.5c): the player runs hidden under the loading page until the swap,
     // so its wait for the sound's second never shows as a frozen picture
     bool handoff_hidden = mode_ == Mode::Playing && bg_handoff_;
@@ -4321,6 +4411,36 @@ void App::render(gfx::Renderer& rn) {
     if (quit_prompt_open_) render_quit_prompt(rn);
     if (casting_) render_remote(rn);
     else if (cast_picker_open_ && mode_ != Mode::Search) render_cast_picker(rn);
+}
+
+// Nothing on the screen can change: no move, no work in the background that will bring something, no toast, no
+// popup that animates. The player, the loading page, the keyboard and the other views draw every frame as before.
+bool App::wants_frame() {
+    if (mode_ != Mode::Grid || view_mode_ != ViewMode::Shelves) return true;
+    if (mo::animating() || pt_t0_) return true;
+    if (resolve_running_ || more_running_ || home_more_running_ || refresh_running_ || comments_running_ ||
+        comments_reply_running_ || desc_running_ || chinfo_running_ || cast_disc_running_ || cast_link_running_ ||
+        cast_play_running_ || cast_cmd_running_ || sugg_running_ || rel_running_ || pre_running_ || dl_running_ ||
+        retry_pending_)
+        return true;
+    if (thumbs_.busy()) return true;
+    if (!status_msg_.empty() && (int)(status_until_ + 60 - SDL_GetTicks()) > 0) return true;
+    if (quit_prompt_open_ || resume_prompt_open_ || casting_ || cast_picker_open_ || (desc_open_ && desc_is_post_))
+        return true;
+    return false;
+}
+
+mo::Box App::glide(mo::Glide& g, long ctx, long key, mo::Box target) {
+    mo::Box b = g.at(ctx, key, target);
+    float k = bump_.k() * 12 * (win_->height() / 768.f);
+    b.x += bump_.dx * k; b.y += bump_.dy * k;
+    return b;
+}
+
+// The focus colour under a row or a tile, gliding from the last one (drawn before the words, §1)
+void App::focus_fill(gfx::Renderer& rn, mo::Glide& g, long ctx, long key, const gfx::Rect& r, float radius) {
+    mo::Box b = glide(g, ctx, key, {r.x, r.y, r.w, r.h});
+    rn.round_rect({b.x, b.y, b.w, b.h}, radius, bos_.focus);
 }
 
 // Rows whose A press opens another page (submenu / modal) rather than acting.
@@ -4464,6 +4584,11 @@ int App::wrap_step(int& sel, int n, int dir) {
     if (n <= 0) return 0;
     int to = sel + dir;
     if (to >= 0 && to < n) { sel = to; return 1; }
+    if (held_ && n >= 2) {   // a held direction at the end: the wall (§5.10)
+        sfx_next_ = BOS_SFX_BUMP;
+        bool x = last_action_ == Action::Left || last_action_ == Action::Right;
+        bump_.hit(x ? (float)dir : 0.f, x ? 0.f : (float)dir);
+    }
     if (held_ || n < 2) return 0;
     sel = to < 0 ? n - 1 : 0;
     return 2;
@@ -4593,8 +4718,15 @@ void App::render_shelves(gfx::Renderer& rn) {
     bool have = locate_shelf(sel_, fr, fc);
     float target = 0;
     for (int r = 0; r < fr && have; ++r) target += row_h(shelves_[r]);
-    shelves_scroll_ += (target - shelves_scroll_) * 0.3f;
-    if (std::abs(target - shelves_scroll_) < 0.5f) shelves_scroll_ = target;
+    shelves_tw_.set(target, 200);   // §5.7: the rows follow the focus (200 ms, the OS curve)
+    shelves_scroll_ = shelves_tw_.value();
+    if (shelf_tw_.size() != shelf_off_.size()) {
+        shelf_tw_.assign(shelf_off_.size(), mo::Tween{});
+        for (size_t k = 0; k < shelf_off_.size(); ++k) shelf_tw_[k].snap(shelf_off_[k]);
+    }
+    mo::Box ring_t;
+    bool ring_have = false;
+    card_ring_ = false;
 
     if (results_.empty()) browse_empty_overlay(rn);
     float y = rows_top - shelves_scroll_;
@@ -4606,8 +4738,8 @@ void App::render_shelves(gfx::Renderer& rn) {
         int col = (have && r == fr) ? fc : std::min(shelf_col_[r], n - 1);
         float content_w = n * (cardw + gap) - gap, view_w = W - cx0 - 32*u;
         float tx = content_w <= view_w ? 0.f : std::min(col * (cardw + gap), content_w - view_w);
-        shelf_off_[r] += (tx - shelf_off_[r]) * 0.3f;
-        if (std::abs(tx - shelf_off_[r]) < 0.5f) shelf_off_[r] = tx;
+        shelf_tw_[r].set(tx, 200);
+        shelf_off_[r] = shelf_tw_[r].value();
         if (y + rh < rows_top - 40*u) { y += rh; continue; }
         float ty = y + (sh.title.empty() ? 16*u : head);
         if (!sh.title.empty()) rn.text(rf, sh.title, cx0, y + 16*u, dzc::white);
@@ -4622,8 +4754,14 @@ void App::render_shelves(gfx::Renderer& rn) {
             if (x + cardw < 0 || x > W) continue;
             bool foc = have && !rail_focus_ && r == fr && c == fc;
             design_card(rn, i, x, ty, cardw, thumbh, foc);
+            if (foc) { ring_t = {x - cardw * 0.02f, ty - thumbh * 0.02f, cardw * 1.04f, thumbh * 1.04f}; ring_have = true; }
         }
         y += rh;
+    }
+    card_ring_ = true;
+    if (ring_have) {   // the ring glides to the focused card (drawn after the cards, §1)
+        mo::Box b = glide(g_ring_, (long)std::hash<std::string>{}(page_key()), sel_, ring_t);
+        design_ring(rn, {b.x, b.y, b.w, b.h}, rad);
     }
 
     design_browse_top(rn, cx0);
