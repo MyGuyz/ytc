@@ -5826,6 +5826,7 @@ void App::start_resolve(const std::string& video_id, const std::string& title, d
                 r.video_bitrate = vf->bitrate;
                 r.audio_lang = af ? af->track_lang : "";
                 r.audio_tracks = info.audio_tracks();   // for the player track picker
+                r.storyboard = info.storyboard_spec;
                 // The stable paced-delivery signal is YouTube's made-for-kids marker
                 // in playabilityStatus. Do not infer a channel-wide restriction from
                 // one deep-range 403: CDN errors and URL-specific range policies can
@@ -5888,6 +5889,7 @@ void App::poll_resolve() {
     now_playing_desc_ = r.description;          // free: came with the resolve
     now_playing_chapters_ = chapter_times(r.description);
     playing_audio_tracks_ = std::move(r.audio_tracks);
+    storyboard_set(r.storyboard);
     playing_audio_lang_ = r.audio_lang;
     hwdec_probed_this_video_ = false;           // re-learn hwdec-current per video
     playing_paced_ = r.paced;

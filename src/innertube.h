@@ -193,6 +193,7 @@ struct VideoInfo {
     bool is_live = false;         // currently broadcasting
     bool is_upcoming = false;     // scheduled premiere not yet started
     bool made_for_kids = false;   // kids content => restricted (paced) delivery
+    std::string storyboard_spec;  // playerStoryboardSpecRenderer.spec: the seek-preview sheets ("" = none)
 
     bool ok() const { return status == "OK"; }
     // Best video-only format under the given policy (resolution-primary,

@@ -353,6 +353,7 @@ private:
         std::string status, video_url, audio_url, user_agent, title, description, author;
         std::string audio_lang;    // track_lang of the chosen audio ("" = single-audio)
         std::vector<yt::AudioTrackInfo> audio_tracks;   // for the player track picker
+        std::string storyboard;    // the seek preview's spec (VideoInfo::storyboard_spec)
     };
 
     // Description overlay (over the grid or the player).
@@ -870,6 +871,14 @@ private:
         std::unique_ptr<gfx::Texture> tex;
     } launch_;
     bool launch_scene(gfx::Renderer& rn, bool over);   // true: the scene alone this frame
+    // The seek preview (DESIGN 7.5 Player): one level of YouTube's storyboard sheets for the clip playing
+    struct Storyboard {
+        std::string url;      // with $M for the sheet's number
+        int w = 0, h = 0, count = 0, cols = 0, rows = 0, interval_ms = 0;
+        bool ok() const { return w > 0 && count > 0 && cols > 0 && rows > 0; }
+    } sb_;
+    void storyboard_set(const std::string& spec);
+    void seek_preview(gfx::Renderer& rn, double t, double dur, float cx, float bottom, float a);
     bool settings_from_rail_ = false;   // Settings opened on the rail: B goes back to the rail, not START's menu
     bool quit_prompt_open_ = false;  // "Leave YouTube?" after B on Home (a box in the middle, DESIGN 5.7)
     int quit_prompt_sel_ = 0;        // 0 ออก (first), 1 ยกเลิก

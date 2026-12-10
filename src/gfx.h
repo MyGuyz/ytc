@@ -131,6 +131,7 @@ public:
     void clear(Color c);
     void quad(const Rect& r, Color c);     // filled rectangle
     void textured(const Rect& r, const Texture& t, Color tint = {});
+    void textured_part(const Rect& r, const Texture& t, const Rect& src, Color tint = {});   // src in the picture's pixels
     // Draw a texture cropped to preserve aspect ("cover" fit) inside r.
     void textured_cover(const Rect& r, const Texture& t, Color tint = {});
     void text(const Font& f, const std::string& s, float x, float y, Color c);

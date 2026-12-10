@@ -558,6 +558,14 @@ void Renderer::textured(const Rect& r, const Texture& t, Color tint) {
     push(r.x, r.y, 0,0, tint);       push(r.x+r.w, r.y, 1,0, tint);   push(r.x+r.w, r.y+r.h, 1,1, tint);
     push(r.x, r.y, 0,0, tint);       push(r.x+r.w, r.y+r.h, 1,1, tint); push(r.x, r.y+r.h, 0,1, tint);
 }
+void Renderer::textured_part(const Rect& r, const Texture& t, const Rect& src, Color tint) {
+    float tw = (float)t.width(), th = (float)t.height();
+    if (tw <= 0 || th <= 0) return;
+    float u0 = src.x / tw, v0 = src.y / th, u1 = (src.x + src.w) / tw, v1 = (src.y + src.h) / th;
+    set_texture(t.id());
+    push(r.x, r.y, u0,v0, tint);     push(r.x+r.w, r.y, u1,v0, tint);   push(r.x+r.w, r.y+r.h, u1,v1, tint);
+    push(r.x, r.y, u0,v0, tint);     push(r.x+r.w, r.y+r.h, u1,v1, tint); push(r.x, r.y+r.h, u0,v1, tint);
+}
 void Renderer::textured_cover(const Rect& r, const Texture& t, Color tint) {
     // "cover" crop: scale to fill r, center-crop the overflow via UVs.
     float tw = t.width(), th = t.height();

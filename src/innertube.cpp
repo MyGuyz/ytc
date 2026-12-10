@@ -311,6 +311,10 @@ VideoInfo Innertube::try_client(const ClientFingerprint& fp,
     if (vd.contains("lengthSeconds"))
         out.length_seconds = std::stol(vd["lengthSeconds"].get<std::string>());
 
+    // the seek preview's sheets (Brick OS DESIGN 7.5 Player): not every client sends them
+    out.storyboard_spec = j.value("storyboards", json::object())
+                              .value("playerStoryboardSpecRenderer", json::object())
+                              .value("spec", "");
     const auto& sd = j.value("streamingData", json::object());
     for (const auto& f : sd.value("formats", json::array()))
         parse_format(f, /*progressive=*/true, out);

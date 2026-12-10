@@ -203,6 +203,7 @@ void App::player_overlay(gfx::Renderer& rn, double pos, double dur, float alpha)
         std::string cur = tstr(pos);
         float bw = timef.text_width(cur) + 28 * u, bh = 44 * u;
         float bx = std::max(px, std::min(px + pw - bw, kx - bw / 2)), by = bar_y - 30 * u - bh;
+        seek_preview(rn, pos, dur, kx, by - 14 * u, a);   // the frame there, over the time
         rn.round_rect({bx, by, bw, bh}, bh / 2, glass.with_a(0.85f * a));
         rn.text(timef, cur, bx + 14 * u, by + bh / 2 - timef.line_height() / 2, white(a));
         float ty = bar_y + 22 * u;
@@ -224,6 +225,69 @@ void App::player_overlay(gfx::Renderer& rn, double pos, double dur, float alpha)
                                  {"X", i18n::tr(S::HintCaptions)}},
                             {{"L1 R1", i18n::tr(S::HintPrevNext)}}, ka, false);
     }
+}
+
+// YouTube's storyboard spec: "<base with $L and $N>|w#h#count#cols#rows#interval#name#sigh|…", one level per "|",
+// smallest first. The largest level up to 320 wide is kept; a sheet is cols x rows frames, frame i at i*interval ms.
+void App::storyboard_set(const std::string& spec) {
+    sb_ = Storyboard{};
+    if (spec.empty()) return;
+    std::vector<std::string> part;
+    for (size_t a = 0, b; a <= spec.size(); a = b + 1) {
+        b = spec.find('|', a);
+        if (b == std::string::npos) b = spec.size();
+        part.push_back(spec.substr(a, b - a));
+    }
+    if (part.size() < 2) return;
+    int pick = -1, pw = 0;
+    std::vector<std::vector<std::string>> lv;
+    for (size_t i = 1; i < part.size(); ++i) {
+        std::vector<std::string> f;
+        for (size_t a = 0, b; a <= part[i].size(); a = b + 1) {
+            b = part[i].find('#', a);
+            if (b == std::string::npos) b = part[i].size();
+            f.push_back(part[i].substr(a, b - a));
+        }
+        lv.push_back(f);
+        int w = f.size() >= 8 ? std::atoi(f[0].c_str()) : 0;
+        if (f.size() >= 8 && w > pw && w <= 320 && f[6] != "default") { pick = (int)lv.size() - 1; pw = w; }
+    }
+    if (pick < 0) return;
+    const auto& f = lv[pick];
+    std::string url = part[0], name = f[6];
+    auto put = [](std::string& s, const std::string& key, const std::string& v) {
+        for (size_t at; (at = s.find(key)) != std::string::npos;) s.replace(at, key.size(), v);
+    };
+    put(url, "$L", std::to_string(pick));
+    put(url, "$N", name);   // the name keeps its "$M" (the sheet's number) for later
+    url += (url.find('?') == std::string::npos ? "?sigh=" : "&sigh=") + f[7];
+    sb_.url = url;
+    sb_.w = std::atoi(f[0].c_str()); sb_.h = std::atoi(f[1].c_str()); sb_.count = std::atoi(f[2].c_str());
+    sb_.cols = std::atoi(f[3].c_str()); sb_.rows = std::atoi(f[4].c_str()); sb_.interval_ms = std::atoi(f[5].c_str());
+    std::fprintf(stderr, "[sb] %dx%d, %d frames, %dx%d a sheet, every %d ms\n", sb_.w, sb_.h, sb_.count, sb_.cols, sb_.rows,
+                 sb_.interval_ms);
+}
+
+// the frame at t over the knob (centre cx, its bottom at `bottom`): 16:9, 256 wide, in a glass frame; nothing until
+// its sheet is in (the sheet is asked for at once and kept by the picture cache)
+void App::seek_preview(gfx::Renderer& rn, double t, double dur, float cx, float bottom, float a) {
+    if (!sb_.ok() || a <= 0.003f) return;
+    int per = sb_.cols * sb_.rows;
+    double step = sb_.interval_ms > 0 ? sb_.interval_ms / 1000.0 : (dur > 0 ? dur / sb_.count : 0);
+    if (step <= 0) return;
+    int i = std::min(sb_.count - 1, std::max(0, (int)(t / step)));
+    std::string url = sb_.url;
+    size_t m = url.find("$M");
+    if (m != std::string::npos) url.replace(m, 2, std::to_string(i / per));
+    thumbs_.request(url);
+    gfx::Texture* tex = thumbs_.get(url);
+    if (!tex) { mo::keep(100); return; }   // drawn again when it is in
+    int k = i % per;
+    gfx::Rect src{(float)(k % sb_.cols * sb_.w), (float)(k / sb_.cols * sb_.h), (float)sb_.w, (float)sb_.h};
+    const float u = win_->height() / 768.f, pw = 256 * u, ph = pw * 9 / 16, fr = 4 * u;
+    const float W = (float)win_->width(), x = std::max(40 * u, std::min(W - 40 * u - pw, cx - pw / 2)), y = bottom - ph;
+    rn.round_rect({x - fr, y - fr, pw + 2 * fr, ph + 2 * fr}, 14 * u, gfx::Color::rgb(0x1C1C1E).with_a(0.9f * a));
+    rn.textured_part({x, y, pw, ph}, *tex, src, gfx::Color::rgb(0xFFFFFF).with_a(a));
 }
 
 // a relative seek: added up and fired once the presses settle (pump_async), with the ±N mark
