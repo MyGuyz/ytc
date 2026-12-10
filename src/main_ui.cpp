@@ -1383,6 +1383,16 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // the last picture on both buffers: closing the window shows the other one for a moment (it held an older
+    // frame: the popup that had just closed, a sheet ...)
+    if (!app.screen_dark()) {
+        for (int i = 0; i < 2; ++i) { app.render(rn); win->swap(); }
+        // the OS shrinks the app's last frame back into its tile (DESIGN 5.7, BOS_LASTFRAME_PATH): the page without
+        // the leave box, drawn but not shown
+        app.drop_quit_prompt();
+        app.render(rn);
+        win->save_last_frame("/tmp/bos_lastframe");
+    }
     BOS_sfxQuit(200);
     app.exit_to_background(false);   // Brick OS: "Keep playing after exit"
     SDL_StopTextInput();

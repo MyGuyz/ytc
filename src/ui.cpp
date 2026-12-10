@@ -3483,7 +3483,9 @@ void App::input_(Action a) {
             case Action::Left: case Action::Right:
                 quit_prompt_from_ = quit_prompt_f_; quit_prompt_ft_ = SDL_GetTicks(); quit_prompt_sel_ ^= 1; break;
             case Action::Select:
-                if (quit_prompt_sel_ == 0) { quit_prompt_open_ = false; quit_requested_ = true; }
+                // leaving: the box stays on screen until YouTube is gone (as the OS's BOS_askLeave); taking it
+                // away first showed the page, then the box again for a moment as the window closed
+                if (quit_prompt_sel_ == 0) quit_requested_ = true;
                 else quit_prompt_close_ = SDL_GetTicks();
                 break;
             case Action::Back: quit_prompt_close_ = SDL_GetTicks(); break;

@@ -164,7 +164,8 @@ public:
     bool in_subview() const { return in_channel_view_; }   // channel/playlist view active?
     bool menu_open() const { return menu_open_; }
     void set_held(bool h) { held_ = h; }
-    bool wants_quit() const { return quit_requested_; }     // set by the menu's Exit item
+    bool wants_quit() const { return quit_requested_; }
+    void drop_quit_prompt() { quit_prompt_open_ = false; }   // the page alone, for the OS's last frame     // set by the menu's Exit item
     // Brick OS: hand the clip's sound to "ytc --bg" (a request in /tmp/ytbg) and stop the player. forced = the
     // Listen-in-background tile; otherwise only while a clip plays and the setting is on.
     bool exit_to_background(bool forced);

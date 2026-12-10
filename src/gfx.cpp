@@ -411,6 +411,30 @@ bool Window::screenshot(const std::string& path) const {
     return stbi_write_png(path.c_str(), w_, h_, 4, flip.data(), w_ * 4) != 0;
 }
 
+bool Window::save_last_frame(const std::string& path) const {
+    std::vector<uint8_t> px(w_ * h_ * 4);
+    glReadPixels(0, 0, w_, h_, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    int wh[2] = {w_ / 2, h_ / 2};
+    std::vector<uint32_t> out((size_t)wh[0] * wh[1]);
+    for (int y = 0; y < wh[1]; ++y)
+        for (int x = 0; x < wh[0]; ++x) {
+            unsigned c[3] = {0, 0, 0};
+            for (int k = 0; k < 4; ++k) {   // a 2x2 average; GL rows run bottom-up
+                const uint8_t* p = &px[((h_ - 1 - (2 * y + k / 2)) * w_ + 2 * x + k % 2) * 4];
+                c[0] += p[0]; c[1] += p[1]; c[2] += p[2];
+            }
+            out[(size_t)y * wh[0] + x] = 0xFF000000u | (c[0] / 4) << 16 | (c[1] / 4) << 8 | (c[2] / 4);
+        }
+    std::string part = path + ".part";
+    FILE* f = std::fopen(part.c_str(), "wb");
+    if (!f) return false;
+    bool ok = std::fwrite(wh, sizeof(int), 2, f) == 2 && std::fwrite(out.data(), 4, out.size(), f) == out.size();
+    std::fclose(f);
+    if (ok) return std::rename(part.c_str(), path.c_str()) == 0;
+    std::remove(part.c_str());
+    return false;
+}
+
 // ---------- Renderer ----------
 static unsigned compile(GLenum type, const char* src) {
     unsigned s = glCreateShader(type);

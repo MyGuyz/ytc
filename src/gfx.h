@@ -113,6 +113,8 @@ public:
     void swap();
     // Capture the current framebuffer to a PNG (flips vertically). true on success.
     bool screenshot(const std::string& path) const;
+    // Brick OS: what was drawn (before the swap), half size, as the OS's last-frame file (int w, int h, ARGB rows)
+    bool save_last_frame(const std::string& path) const;
     void* sdl_window() const { return win_; }
 private:
     void* win_ = nullptr;   // SDL_Window*
