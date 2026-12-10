@@ -3444,6 +3444,7 @@ const yt::SearchResult* App::selected() const {
 // Every press makes the OS's sound (§5.10) unless the code handling it picks another (sfx_next_): A ok, B back,
 // directions move (held: softer), SELECT/START a sheet. Silent in the player (as in a game).
 void App::input(Action a) {
+    if (launch_.on && !launch_.ready) launch_.ready = mo::now() ? mo::now() : 1;   // a press: the page now
     bool outer = input_depth_++ == 0;
     bool silent = screen_dark_ || mode_ == Mode::Playing || mode_ == Mode::Loading;
     if (outer) {
@@ -4340,6 +4341,7 @@ std::string App::page_key() const {
 
 void App::render(gfx::Renderer& rn) {
     ++mo::frame;
+    if (launch_.on && launch_scene(rn, false)) return;
     const unsigned now = mo::now();
     bool browse = mode_ == Mode::Grid && view_mode_ == ViewMode::Shelves && !casting_;
     std::string key = browse ? page_key() : std::string();
@@ -4356,6 +4358,72 @@ void App::render(gfx::Renderer& rn) {
     if (pt_t0_ && render_transition(rn)) return;
     render_live(rn);
     if (browse) rn.grab(0);   // what is on the screen now: the old page of the next change
+    if (launch_.on) launch_scene(rn, true);
+}
+
+// ---- Brick OS DESIGN 5.13 "App loading scene" ----
+// The OS grew the YouTube tile into this frame and left it up: bg, the icon (128) in the middle, the name, its
+// "กำลังเปิด…" and the bar's track. YTC draws the same frame first, a green segment running along the track, until
+// Home's list is in (at most 1.5 s, or a press); then the bar fills, and the scene fades off the page (120 + 200 ms).
+void App::launch_load() {
+    FILE* f = std::fopen("/tmp/bos_launch_scene", "r");
+    if (!f) return;
+    unsigned bg = 0, ic = 0xFF4D5E, tr = 0x2C2C2E;
+    char l2[192] = "", l3[192] = "";
+    if (std::fscanf(f, "%x %x %x\n", &bg, &ic, &tr) == 3) {
+        if (std::fgets(l2, sizeof l2, f)) l2[std::strcspn(l2, "\n")] = 0;
+        if (std::fgets(l3, sizeof l3, f)) l3[std::strcspn(l3, "\n")] = 0;
+        launch_.on = true;
+        launch_.bg = gfx::Color::rgb((int)bg); launch_.icon = gfx::Color::rgb((int)ic);
+        launch_.track = gfx::Color::rgb((int)tr);
+        launch_.name = l2[0] ? l2 : "YouTube";
+        launch_.sub = l3;
+        // the OS's own 128 px icon (sharp at 128); YTC's 64 px copy is the fallback
+        std::ifstream in("/mnt/SDCARD/.system/res/bos/icons/youtube.png", std::ios::binary);
+        std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (!b.empty()) launch_.tex = gfx::Texture::from_encoded(b.data(), b.size());
+    }
+    std::fclose(f);
+    unlink("/tmp/bos_launch_scene");
+}
+
+bool App::launch_scene(gfx::Renderer& rn, bool over) {
+    const unsigned now = mo::now(), HOLD = 120, FADE = 200, FILL = 200, LAP = 1100;
+    if (!launch_.t0) launch_.t0 = now ? now : 1;
+    if (!launch_.ready) {   // Home's list is in (or there is none to wait for), a clip opened, or 3 s
+        bool in = !refresh_running_ && now - launch_.t0 > 100;
+        if (in || mode_ != Mode::Grid || now - launch_.t0 > 1500) launch_.ready = now ? now : 1;
+    }
+    float e = launch_.ready ? (float)(now - launch_.ready) : -1;
+    if (launch_.ready && e >= HOLD + FADE) { launch_.on = false; launch_.tex.reset(); return false; }
+    bool alone = !launch_.ready || e < HOLD;
+    if (alone == over) return false;   // alone: drawn before the page (instead of it); else over it
+    mo::keep(40);
+    float a = alone ? 1 : 1 - mo::smooth((e - HOLD) / FADE);
+    float f0, f1;   // the green: a 40 % segment running along, then filling from where it is
+    if (!launch_.ready) {
+        float p = (float)((now - launch_.t0) % LAP) / LAP;
+        f0 = std::max(0.f, p * 1.4f - 0.4f); f1 = std::min(1.f, p * 1.4f);
+    } else { f0 = 0; f1 = 0.6f + 0.4f * mo::out(e / FILL); }
+    const int W = win_->width(), Hh = win_->height();
+    const float u = Hh / 768.f, isz = 128 * u;
+    rn.begin(W, Hh);
+    if (alone) rn.clear(launch_.bg);
+    else rn.quad({0, 0, (float)W, (float)Hh}, launch_.bg.with_a(a));
+    gfx::Rect ir{W / 2.f - isz / 2, 300 * u - isz / 2, isz, isz};
+    if (launch_.tex) rn.textured(ir, *launch_.tex, launch_.icon.with_a(a));
+    else bos_icon(rn, "youtube", ir.x, ir.y, isz, launch_.icon.with_a(a));
+    const gfx::Font& nf = dz(DZ_DLG_T);   // 40 / Bold
+    const gfx::Font& sf = dz(DZ_DESC);    // 26 / Regular
+    rn.text(nf, launch_.name, (W - nf.text_width(launch_.name)) / 2, 430 * u, gfx::Color::rgb(0xFFFFFF).with_a(a));
+    if (!launch_.sub.empty())
+        rn.text(sf, launch_.sub, (W - sf.text_width(launch_.sub)) / 2, 488 * u, gfx::Color::rgb(0xB4B4BA).with_a(a));
+    gfx::Rect tr{W / 2.f - 200 * u, 552 * u, 400 * u, 8 * u};
+    rn.round_rect(tr, 4 * u, launch_.track.with_a(a));
+    if (f1 - f0 > 0.005f)
+        rn.round_rect({tr.x + tr.w * f0, tr.y, tr.w * (f1 - f0), tr.h}, 4 * u, gfx::Color::rgb(0x30D158).with_a(a));
+    rn.end();
+    return alone;
 }
 
 // §5.7 "Push a page": the background stays, the bars are the new page's; between them the old page goes 40 px

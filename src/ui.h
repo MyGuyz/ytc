@@ -165,6 +165,7 @@ public:
     bool menu_open() const { return menu_open_; }
     void set_held(bool h) { held_ = h; }
     bool wants_quit() const { return quit_requested_; }
+    void launch_load();   // Brick OS: the app loading scene the OS left up (/tmp/bos_launch_scene), if any
     void drop_quit_prompt() { quit_prompt_open_ = false; }   // the page alone, for the OS's last frame     // set by the menu's Exit item
     // Brick OS: hand the clip's sound to "ytc --bg" (a request in /tmp/ytbg) and stop the player. forced = the
     // Listen-in-background tile; otherwise only while a clip plays and the setting is on.
@@ -860,6 +861,15 @@ private:
 
     // Resume prompt (shown before playback when a saved position exists).
     bool resume_prompt_open_ = false;
+    // Brick OS DESIGN 5.13 "App loading scene": the OS's last frame, carried on until Home's list is in
+    struct LaunchScene {
+        bool on = false;
+        unsigned t0 = 0, ready = 0;
+        gfx::Color bg, icon, track;
+        std::string name, sub;
+        std::unique_ptr<gfx::Texture> tex;
+    } launch_;
+    bool launch_scene(gfx::Renderer& rn, bool over);   // true: the scene alone this frame
     bool quit_prompt_open_ = false;  // "Leave YouTube?" after B on Home (a box in the middle, DESIGN 5.7)
     int quit_prompt_sel_ = 0;        // 0 ออก (first), 1 ยกเลิก
     unsigned quit_prompt_t0_ = 0, quit_prompt_close_ = 0;  // when it opened / began to close (0: not closing)

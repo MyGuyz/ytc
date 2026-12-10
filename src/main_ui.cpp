@@ -109,6 +109,7 @@ int main(int argc, char** argv) {
         return 1;   // exit cleanly instead of std::terminate
     }
     ui::App& app = *app_ptr;
+    app.launch_load();   // Brick OS: carry on the OS's app loading scene (DESIGN 5.13)
     if (!query.empty()) {
         std::fprintf(stderr, "searching '%s'...\n", query.c_str());
         app.search(query);        // guarded internally; never throws (CLI/test convenience)
