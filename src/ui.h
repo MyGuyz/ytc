@@ -870,6 +870,7 @@ private:
         std::unique_ptr<gfx::Texture> tex;
     } launch_;
     bool launch_scene(gfx::Renderer& rn, bool over);   // true: the scene alone this frame
+    bool settings_from_rail_ = false;   // Settings opened on the rail: B goes back to the rail, not START's menu
     bool quit_prompt_open_ = false;  // "Leave YouTube?" after B on Home (a box in the middle, DESIGN 5.7)
     int quit_prompt_sel_ = 0;        // 0 ออก (first), 1 ยกเลิก
     unsigned quit_prompt_t0_ = 0, quit_prompt_close_ = 0;  // when it opened / began to close (0: not closing)

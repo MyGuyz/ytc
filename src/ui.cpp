@@ -1224,6 +1224,7 @@ void App::open_main_menu() {
         resume_prompt_open_ || quit_prompt_open_ || desc_open_ || comments_open_ || casting_ ||
         mode_ == Mode::Search) return;
     menu_kind_ = MenuKind::Main;
+    settings_from_rail_ = false;
     menu_items_.clear();
     using i18n::tr; using S = i18n::Str;
     menu_items_.push_back({tr(S::Home),             MenuAction::GoHome});
@@ -3728,6 +3729,10 @@ void App::input_(Action a) {
                     if (cat >= 0) menu_sel_ = cat;                // on the category it came from
                     break;
                 }
+                if (menu_kind_ == MenuKind::Settings && settings_from_rail_) {   // opened on the rail: back to it
+                    settings_from_rail_ = false; menu_open_ = false; rail_focus_ = true; rail_sel_ = 5;
+                    break;
+                }
                 if (menu_kind_ == MenuKind::Settings) {   // Settings -> back to main menu
                     menu_open_ = false; open_main_menu();
                     break;
@@ -4638,7 +4643,7 @@ int App::rail_page() const {
 void App::rail_activate() {
     rail_focus_ = false;
     if (rail_sel_ == 0) { open_search(); return; }
-    if (rail_sel_ == 5) { rail_focus_ = true; open_main_menu(); open_settings(); return; }
+    if (rail_sel_ == 5) { rail_focus_ = true; open_main_menu(); open_settings(); settings_from_rail_ = true; return; }
     in_channel_view_ = false;
     if      (rail_sel_ == 1) load_home();
     else if (rail_sel_ == 2) load_favorites();
